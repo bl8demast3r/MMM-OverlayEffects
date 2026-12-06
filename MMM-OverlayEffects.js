@@ -4,13 +4,15 @@
  * Fullscreen atmospheric and holiday overlay effects:
  * - October: Spider webs in corners with hanging spider, plus a spider that
  *   crawls across the screen every so often
- * - December: Realistic gentle snowfall
+ * - December: Realistic gentle snowfall with twinkling Christmas lights
+ *   strung around the screen edges
  * - July 1-4: Spectacular fireworks
  * - Feb 14: Floating hearts and heart-eyes emojis
  * - New Year’s Eve / Day (Dec 31, Jan 1): Vibrant falling 3D confetti
  * - St. Patrick’s Day (March 17): Falling 3- and 4-leaf green clovers
  * - Thanksgiving: Falling wobbling turkey emojis
- * - Christmas Eve / Day (Dec 24-25): Falling Santas (with optional snow)
+ * - Christmas Eve / Day (Dec 24-25): Falling Santas (with optional snow and
+ *   Christmas lights)
  * - April Fools' Day (April 1): The whole mirror is shown flipped horizontally
  *
  * Author: bl8demast3r
@@ -77,7 +79,25 @@ Module.register("MMM-OverlayEffects", {
       speedMax: 2.2,
       sizeMin: 1.5,
       sizeMax: 4.5,
-      wind: 0.3
+      wind: 0.3,
+      showLights: true // Christmas lights around the screen edges
+    },
+
+    // --- December: Christmas Lights (shown with snow and Santas) ---
+    lights: {
+      edges: ["top", "right", "bottom", "left"],
+      spacing: 64, // px between bulbs
+      bulbSize: 12, // bulb width in px
+      colors: [
+        "#FF3B30", // red
+        "#FFCC00", // yellow
+        "#34C759", // green
+        "#0A84FF", // blue
+        "#FF9500", // orange
+        "#BF5AF2"  // purple
+      ],
+      wireColor: "#2E4A2F",
+      twinkle: true // bulbs slowly fade in and out; false keeps them steadily lit
     },
 
     // --- July 1-4: Fireworks Settings ---
@@ -153,7 +173,8 @@ Module.register("MMM-OverlayEffects", {
       speedMax: 2.8,
       sizeMin: 28,
       sizeMax: 48,
-      combineSnowWithSantas: true // add light snow behind falling Santas
+      combineSnowWithSantas: true, // add light snow behind falling Santas
+      showLights: true // Christmas lights around the screen edges
     },
 
     // Custom schedule overrides
@@ -178,6 +199,8 @@ Module.register("MMM-OverlayEffects", {
     this.lastFrameTime = null;
     this.canvas = null;
     this.ctx = null;
+    this.lightsCanvas = null;
+    this.lights = null;
     this.crawlerEl = null;
     this.crawler = null;
     this.crawlTimer = null;
@@ -207,6 +230,12 @@ Module.register("MMM-OverlayEffects", {
       if (self.canvas) {
         self.canvas.width = window.innerWidth;
         self.canvas.height = window.innerHeight;
+      }
+      if (self.lightsCanvas) {
+        self.lightsCanvas.width = window.innerWidth;
+        self.lightsCanvas.height = window.innerHeight;
+        // Resizing clears the canvas and the strands depend on the screen size
+        if (self.lights) self.initLights();
       }
     };
     window.addEventListener("resize", this.onResize);
@@ -417,6 +446,7 @@ Module.register("MMM-OverlayEffects", {
     this.stopAnimation();
     this.canvas = null;
     this.ctx = null;
+    this.lightsCanvas = null;
     this.crawlerEl = null;
     this.setMirrored(this.currentEffect === "mirrored" && !this.suspended);
 
@@ -430,6 +460,16 @@ Module.register("MMM-OverlayEffects", {
         this.scheduleCrawl(true);
       }
     } else {
+      // Wire and unlit bulbs sit on their own canvas, drawn once, under the
+      // animated canvas
+      if (this.showsLights(this.currentEffect)) {
+        this.lightsCanvas = document.createElement("canvas");
+        this.lightsCanvas.className = "mmm-overlay-canvas";
+        this.lightsCanvas.width = window.innerWidth;
+        this.lightsCanvas.height = window.innerHeight;
+        wrapper.appendChild(this.lightsCanvas);
+      }
+
       this.canvas = document.createElement("canvas");
       this.canvas.className = "mmm-overlay-canvas";
       this.canvas.width = window.innerWidth;
@@ -738,6 +778,7 @@ Module.register("MMM-OverlayEffects", {
     clearTimeout(this.crawlTimer);
     this.crawlTimer = null;
     this.crawler = null;
+    this.lights = null;
     this.particles = [];
     this.secondaryParticles = [];
     this.rockets = [];
@@ -762,6 +803,9 @@ Module.register("MMM-OverlayEffects", {
       this.initEmojis(w, h, this.config[this.currentEffect]);
     } else if (this.currentEffect === "santas") {
       this.initSantas(w, h);
+    }
+    if (this.lightsCanvas) {
+      this.initLights();
     }
 
     const self = this;
@@ -1044,6 +1088,197 @@ Module.register("MMM-OverlayEffects", {
     };
   },
 
+  // --- CHRISTMAS LIGHTS (December snow, Santas) ---
+  showsLights: function (effect) {
+    const cfg = this.config[effect];
+    return !!(cfg && cfg.showLights && this.config.lights);
+  },
+
+  // Strands of wire run corner to corner along each enabled edge, sagging
+  // inward between anchor points. A bulb hangs from the low point of each swag,
+  // pointing into the screen. Pure geometry, so it can be tested without a DOM.
+  layoutLights: function (w, h, cfg) {
+    const spacing = Math.max(cfg.spacing || 64, 16);
+    const sag = Math.min(spacing * 0.22, 16);
+    const m = 3; // wire inset from the screen edge
+    const edges = Array.isArray(cfg.edges) ? cfg.edges : [];
+    const has = function (e) {
+      return edges.indexOf(e) !== -1;
+    };
+    const colors = cfg.colors && cfg.colors.length ? cfg.colors : ["#FFCC00"];
+    const tl = [m, m];
+    const tr = [w - m, m];
+    const br = [w - m, h - m];
+    const bl = [m, h - m];
+    // (nx, ny) points into the screen; angle rotates a bulb pointing down (+y)
+    // to point that way. Side strands drop their corner bulbs when the
+    // top/bottom strand is also lit, so bulbs never collide in the corners.
+    const runs = [
+      { edge: "top", from: tl, to: tr, nx: 0, ny: 1, angle: 0, skipFirst: false, skipLast: false },
+      { edge: "right", from: tr, to: br, nx: -1, ny: 0, angle: Math.PI / 2, skipFirst: has("top"), skipLast: has("bottom") },
+      { edge: "bottom", from: br, to: bl, nx: 0, ny: -1, angle: Math.PI, skipFirst: false, skipLast: false },
+      { edge: "left", from: bl, to: tl, nx: 1, ny: 0, angle: -Math.PI / 2, skipFirst: has("bottom"), skipLast: has("top") }
+    ];
+
+    const swags = [];
+    const bulbs = [];
+    let colorIdx = 0;
+    for (let r = 0; r < runs.length; r++) {
+      const run = runs[r];
+      if (!has(run.edge)) continue;
+      const dx = run.to[0] - run.from[0];
+      const dy = run.to[1] - run.from[1];
+      const n = Math.max(1, Math.round(Math.hypot(dx, dy) / spacing));
+      for (let i = 0; i < n; i++) {
+        const x0 = run.from[0] + (dx * i) / n;
+        const y0 = run.from[1] + (dy * i) / n;
+        const x1 = run.from[0] + (dx * (i + 1)) / n;
+        const y1 = run.from[1] + (dy * (i + 1)) / n;
+        const mx = (x0 + x1) / 2;
+        const my = (y0 + y1) / 2;
+        // A quadratic curve's midpoint lies halfway to its control point
+        swags.push({ x0: x0, y0: y0, cx: mx + run.nx * sag * 2, cy: my + run.ny * sag * 2, x1: x1, y1: y1 });
+        if ((i === 0 && run.skipFirst) || (i === n - 1 && run.skipLast)) continue;
+        const angle = run.angle + this.randomRange(-0.18, 0.18);
+        bulbs.push({
+          x: mx + run.nx * sag,
+          y: my + run.ny * sag,
+          cos: Math.cos(angle),
+          sin: Math.sin(angle),
+          color: colors[colorIdx++ % colors.length],
+          phase: Math.random() * OVERLAY_TAU,
+          speed: this.randomRange(0.01, 0.035)
+        });
+      }
+    }
+    return { swags: swags, bulbs: bulbs };
+  },
+
+  // Bulb shape in local coordinates: the socket starts at the origin and the
+  // bulb points down (+y)
+  bulbBodyPath: function (ctx, s) {
+    const y0 = s * 0.35;
+    const len = s * 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.26, y0);
+    ctx.bezierCurveTo(-s * 0.62, y0 + len * 0.35, -s * 0.42, y0 + len * 0.85, 0, y0 + len);
+    ctx.bezierCurveTo(s * 0.42, y0 + len * 0.85, s * 0.62, y0 + len * 0.35, s * 0.26, y0);
+    ctx.closePath();
+  },
+
+  // Pre-renders one bulb (lit with glow, or unlit) so each frame is a bitmap blit
+  createBulbSprite: function (color, s, lit) {
+    const glowR = Math.ceil(s * 2.3);
+    const glowY = s * 0.35 + s * 1.5 * 0.45; // center of the bulb body
+    const size = glowR * 2 + 2;
+    const ox = glowR + 1;
+    const oy = Math.round(glowR + 1 - glowY);
+    const sprite = document.createElement("canvas");
+    sprite.width = size;
+    sprite.height = size;
+    const sctx = sprite.getContext("2d");
+    sctx.translate(ox, oy);
+
+    if (lit) {
+      // Glow: fill with the bulb color, then mask it with a radial falloff
+      // (works with any CSS color string, not just hex)
+      sctx.fillStyle = color;
+      sctx.fillRect(-ox, -oy, size, size);
+      const fade = sctx.createRadialGradient(0, glowY, 0, 0, glowY, glowR);
+      fade.addColorStop(0, "rgba(0, 0, 0, 0.6)");
+      fade.addColorStop(0.35, "rgba(0, 0, 0, 0.22)");
+      fade.addColorStop(1, "rgba(0, 0, 0, 0)");
+      sctx.globalCompositeOperation = "destination-in";
+      sctx.fillStyle = fade;
+      sctx.fillRect(-ox, -oy, size, size);
+      sctx.globalCompositeOperation = "source-over";
+    }
+
+    this.bulbBodyPath(sctx, s);
+    sctx.fillStyle = color;
+    sctx.fill();
+    sctx.save();
+    sctx.clip();
+    if (lit) {
+      // Hot, near-white center
+      const hot = sctx.createRadialGradient(0, glowY, 0, 0, glowY, s * 0.75);
+      hot.addColorStop(0, "rgba(255, 255, 255, 0.75)");
+      hot.addColorStop(1, "rgba(255, 255, 255, 0)");
+      sctx.fillStyle = hot;
+    } else {
+      sctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+    }
+    sctx.fillRect(-s, 0, s * 2, s * 2.5);
+    sctx.restore();
+
+    // Socket
+    sctx.fillStyle = "#1C2E1D";
+    sctx.fillRect(-s * 0.27, -s * 0.1, s * 0.54, s * 0.55);
+    sctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+    sctx.fillRect(-s * 0.27, -s * 0.1, s * 0.12, s * 0.55);
+
+    return { canvas: sprite, offsetX: -ox, offsetY: -oy };
+  },
+
+  initLights: function () {
+    const cfg = this.config.lights;
+    const lcanvas = this.lightsCanvas;
+    const w = lcanvas.width;
+    const h = lcanvas.height;
+    const s = Math.max(cfg.bulbSize || 12, 4);
+    const layout = this.layoutLights(w, h, cfg);
+
+    const sprites = {};
+    for (let i = 0; i < layout.bulbs.length; i++) {
+      const b = layout.bulbs[i];
+      if (!sprites[b.color]) {
+        sprites[b.color] = { lit: this.createBulbSprite(b.color, s, true), dim: this.createBulbSprite(b.color, s, false) };
+      }
+      b.sprite = sprites[b.color].lit;
+    }
+
+    // Static layer: wire plus unlit bulbs (or lit ones when not twinkling,
+    // in which case nothing is drawn per frame at all)
+    const lctx = lcanvas.getContext("2d");
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.clearRect(0, 0, w, h);
+    lctx.strokeStyle = cfg.wireColor || "#2E4A2F";
+    lctx.lineWidth = 2;
+    lctx.lineCap = "round";
+    lctx.beginPath();
+    for (let i = 0; i < layout.swags.length; i++) {
+      const sw = layout.swags[i];
+      lctx.moveTo(sw.x0, sw.y0);
+      lctx.quadraticCurveTo(sw.cx, sw.cy, sw.x1, sw.y1);
+    }
+    lctx.stroke();
+    for (let i = 0; i < layout.bulbs.length; i++) {
+      const b = layout.bulbs[i];
+      const sp = cfg.twinkle ? sprites[b.color].dim : b.sprite;
+      lctx.setTransform(b.cos, b.sin, -b.sin, b.cos, b.x, b.y);
+      lctx.drawImage(sp.canvas, sp.offsetX, sp.offsetY);
+    }
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    this.lights = { bulbs: layout.bulbs, twinkle: !!cfg.twinkle };
+  },
+
+  // Lit bulbs fade slowly in and out over the unlit ones on the static layer
+  renderLights: function (ctx, step) {
+    const lights = this.lights;
+    if (!lights || !lights.twinkle) return;
+    const bulbs = lights.bulbs;
+    for (let i = 0; i < bulbs.length; i++) {
+      const b = bulbs[i];
+      b.phase += b.speed * step;
+      ctx.globalAlpha = 0.3 + 0.35 * (1 + Math.sin(b.phase));
+      ctx.setTransform(b.cos, b.sin, -b.sin, b.cos, b.x, b.y);
+      ctx.drawImage(b.sprite.canvas, b.sprite.offsetX, b.sprite.offsetY);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+  },
+
   // -------------------------------------------------------------
   // ANIMATION FRAME UPDATE & RENDER
   // -------------------------------------------------------------
@@ -1058,6 +1293,7 @@ Module.register("MMM-OverlayEffects", {
 
     if (this.currentEffect === "snow") {
       this.renderSnowLayer(ctx, this.particles, w, h, step, this.config.snow.wind || 0);
+      this.renderLights(ctx, step);
     } else if (this.currentEffect === "fireworks") {
       this.scheduleLaunches(step * OVERLAY_FRAME_MS);
       this.renderFireworks(ctx, step);
@@ -1068,6 +1304,8 @@ Module.register("MMM-OverlayEffects", {
       if (this.secondaryParticles.length > 0) {
         this.renderSnowLayer(ctx, this.secondaryParticles, w, h, step, 0.2);
       }
+      // Under the emojis so Santas fall in front of the lights
+      this.renderLights(ctx, step);
       this.renderEmojis(ctx, w, h, step);
     }
 

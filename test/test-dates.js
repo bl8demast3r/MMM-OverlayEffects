@@ -212,4 +212,39 @@ notifyInst.notificationReceived("OVERLAY_EFFECT_RESET");
 assert.strictEqual(notifyInst.currentEffect, "snow", "Reset returns to the schedule");
 console.log("  ✓ SET / TOGGLE / RESET behave correctly\n");
 
+// 12. Christmas lights layout
+console.log("12. Testing Christmas Lights Layout");
+const lightsInst = createInstance({ testDate: "2026-12-15" });
+assert.strictEqual(lightsInst.showsLights("snow"), true, "Lights are on for December snow by default");
+assert.strictEqual(lightsInst.showsLights("santas"), true, "Lights are on for Santas by default");
+assert.strictEqual(lightsInst.showsLights("confetti"), false, "No lights for other effects");
+assert.strictEqual(createInstance({ snow: { showLights: false } }).showsLights("snow"), false, "snow.showLights: false turns them off");
+
+const W = 1920;
+const H = 1080;
+const lightsCfg = lightsInst.config.lights;
+const full = lightsInst.layoutLights(W, H, lightsCfg);
+assert(full.bulbs.length > 60, `Enough bulbs around a 1080p screen (got ${full.bulbs.length})`);
+for (const b of full.bulbs) {
+  const edgeDist = Math.min(b.x, b.y, W - b.x, H - b.y);
+  assert(edgeDist >= 0 && edgeDist < 25, `Bulb hangs near an edge (${b.x.toFixed(0)}, ${b.y.toFixed(0)})`);
+  assert(Math.abs(Math.hypot(b.cos, b.sin) - 1) < 1e-9, "Bulb rotation is a unit vector");
+}
+let minGap = Infinity;
+for (let i = 0; i < full.bulbs.length; i++) {
+  for (let j = i + 1; j < full.bulbs.length; j++) {
+    minGap = Math.min(minGap, Math.hypot(full.bulbs[i].x - full.bulbs[j].x, full.bulbs[i].y - full.bulbs[j].y));
+  }
+}
+assert(minGap > lightsCfg.spacing * 0.6, `Bulbs never crowd each other, even in the corners (closest pair ${minGap.toFixed(1)}px)`);
+assert.strictEqual(new Set(full.bulbs.slice(0, 6).map((b) => b.color)).size, 6, "Colors cycle along the string");
+
+const topOnly = lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: ["top"] }));
+assert(topOnly.bulbs.length > 0 && topOnly.bulbs.every((b) => b.y < 25), "edges: [\"top\"] only lights the top edge");
+const sidesOnly = lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: ["left", "right"] }));
+const sidesWithTop = lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: ["left", "right", "top"] }));
+assert.strictEqual(sidesWithTop.bulbs.length - topOnly.bulbs.length, sidesOnly.bulbs.length - 2, "Side strands drop their top corner bulbs only when the top strand is lit");
+assert.strictEqual(lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: [] })).bulbs.length, 0, "No edges, no bulbs");
+console.log(`  ✓ ${full.bulbs.length} bulbs on 1920x1080, hugging the edges and spaced apart in the corners\n`);
+
 console.log("ALL TESTS PASSED! 🎉");

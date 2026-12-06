@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Christmas lights for the December snow effect and the Christmas Santas: strings of colored, slowly twinkling bulbs around the screen edges. Turn them off with `snow.showLights` / `santas.showLights`, and adjust them with the new `lights` options (`edges`, `spacing`, `bulbSize`, `colors`, `wireColor`, `twinkle`).
 - April Fools' Day mirrored screen effect: on April 1 the whole mirror is flipped horizontally (`forceEffect: "mirrored"`, `enabledEffects.mirrored`).
 - Crawling spider for the October effect: a spider crawls across the screen every 20–60 s along a random, wandering path. New `spiderwebs` options: `crawlingSpider`, `crawlDelayMin`, `crawlDelayMax`, `crawlSpeed`, `crawlerSize`.
 - Screenshots in the README.

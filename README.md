@@ -11,7 +11,7 @@ It sits in the `fullscreen_above` region and draws effects across the whole mirr
 
 ## Screenshots
 
-| October: Spider Webs | December: Snow | July 1–4: Fireworks |
+| October: Spider Webs | December: Snow & Christmas Lights | July 1–4: Fireworks |
 | :---: | :---: | :---: |
 | ![Spider webs effect](screenshots/spiderwebs.png) | ![Snow effect](screenshots/snow.png) | ![Fireworks effect](screenshots/fireworks.png) |
 | **February 14: Hearts** | **New Year: Confetti** | **St. Patrick's Day: Clovers** |
@@ -26,13 +26,13 @@ It sits in the `fullscreen_above` region and draws effects across the whole mirr
 | Date / Range | Effect | Visual Description |
 | :--- | :--- | :--- |
 | **October** *(All month)* | **Spider Webs** 🕸️ | SVG spider webs in the screen corners with a spider swinging on a silk thread, plus a spider that scuttles across the screen every so often along a random, wandering path. |
-| **December** *(Dec 1–23, 26–30)* | **Snow** ❄️ | Snowflakes of varied size and opacity drifting and swaying down the screen. |
+| **December** *(Dec 1–23, 26–30)* | **Snow & Christmas Lights** ❄️🎄 | Snowflakes of varied size and opacity drifting and swaying down the screen, framed by strings of colored bulbs around the screen edges that slowly twinkle. |
 | **July 1 – 4** | **Fireworks** 🎆 | Rockets launching upwards and bursting into multi-colored sparks. |
 | **February 14** *(Valentine's)* | **Hearts & Emojis** 😍 | Hearts and heart-eyes emojis (`❤️`, `💖`, `💕`, `💓`, `😍`, `🥰`, `💘`) floating upwards. |
 | **New Year’s Eve & Day** *(Dec 31, Jan 1)* | **Confetti** 🎉 | Tumbling 3D paper confetti fluttering downward. |
 | **March 17** *(St. Patrick’s Day)* | **Green Clovers** ☘️🍀 | Falling 3-leaf shamrock and 4-leaf clover emojis. |
 | **Thanksgiving** *(4th Thursday in Nov)* | **Turkeys** 🦃 | Falling, wobbling turkey emojis. |
-| **Christmas Eve & Day** *(Dec 24 – 25)* | **Falling Santas** 🎅 | Falling Santa emojis (`🎅`, `🤶`, `🧑‍🎄`) with light background snow. |
+| **Christmas Eve & Day** *(Dec 24 – 25)* | **Falling Santas** 🎅 | Falling Santa emojis (`🎅`, `🤶`, `🧑‍🎄`) with light background snow and the Christmas lights. |
 | **April 1** *(April Fools' Day)* | **Mirrored Screen** 🪞 | The entire mirror, every module included, is flipped horizontally for the day. |
 
 > [!NOTE]
@@ -140,7 +140,18 @@ config: {
     speedMax: 2.2,
     sizeMin: 1.5,
     sizeMax: 4.5,
-    wind: 0.3
+    wind: 0.3,
+    showLights: true                     // Christmas lights around the screen edges
+  },
+
+  // December: Christmas Lights (shown with snow and Santas)
+  lights: {
+    edges: ["top", "right", "bottom", "left"], // any subset, e.g. ["top"]
+    spacing: 64,                         // px between bulbs
+    bulbSize: 12,                        // bulb width in px
+    colors: ["#FF3B30", "#FFCC00", "#34C759", "#0A84FF", "#FF9500", "#BF5AF2"],
+    wireColor: "#2E4A2F",
+    twinkle: true                        // slow fade in and out; false = steadily lit
   },
 
   // July 1-4: Fireworks
@@ -200,7 +211,8 @@ config: {
     speedMax: 2.8,
     sizeMin: 28,
     sizeMax: 48,
-    combineSnowWithSantas: true          // light snowfall in background
+    combineSnowWithSantas: true,         // light snowfall in background
+    showLights: true                     // Christmas lights around the screen edges
   }
 }
 ```
@@ -270,6 +282,7 @@ Open `preview.html` in any modern browser (double-click it, or `firefox preview.
 - **Cached emoji images**: Each emoji is drawn once into a small image and then copied every frame. Redrawing color emoji text every frame is much slower; this makes the emoji effects roughly 3–4x cheaper per frame.
 - **Fewer drawing state changes**: Snowflakes with the same opacity are filled together, confetti is grouped by color, and fireworks sparks are reused instead of being created and garbage-collected.
 - **Same speed at any refresh rate**: Movement is based on elapsed time, so effects look the same on 60 Hz and high-refresh displays.
+- **Christmas lights drawn once**: The wire and unlit bulbs are drawn a single time onto their own layer. Each frame only copies one small pre-rendered glow image per bulb (about 90 on a 1080p screen). With `twinkle: false`, the lights cost nothing per frame.
 - **CSS spider animation**: The spider swing runs as a CSS transform animation on the GPU compositor, with no JavaScript.
 - **Pauses when hidden**: Animation stops when MagicMirror hides the module (`suspend()`), for example via a screensaver or a module that hides all modules. Modules that only switch off the HDMI output do not hide modules, so the animation keeps running in that case.
 

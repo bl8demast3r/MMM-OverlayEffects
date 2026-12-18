@@ -247,4 +247,80 @@ assert.strictEqual(sidesWithTop.bulbs.length - topOnly.bulbs.length, sidesOnly.b
 assert.strictEqual(lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: [] })).bulbs.length, 0, "No edges, no bulbs");
 console.log(`  ✓ ${full.bulbs.length} bulbs on 1920x1080, hugging the edges and spaced apart in the corners\n`);
 
+// 13. Snow emojis & symbols
+console.log("13. Testing Snow Emojis and Symbols");
+const defaultSnowInst = createInstance();
+defaultSnowInst.intensityScale = 1.0;
+defaultSnowInst.initSnow(1920, 1080);
+assert.strictEqual(defaultSnowInst.particles.length, 90, "Default snow has 90 dot flakes");
+assert.strictEqual(defaultSnowInst.secondaryParticles.length, 0, "Default snow has no emoji particles");
+
+const emojiSnowInst = createInstance({
+  snow: {
+    emojis: ["❄️", "❅", "❆", "*", "", "  "],
+    emojiCount: 20,
+    emojiSizeMin: 16,
+    emojiSizeMax: 24,
+    emojiColor: "#CCE8FF"
+  }
+});
+emojiSnowInst.intensityScale = 1.0;
+emojiSnowInst.initSnow(1920, 1080);
+assert.strictEqual(emojiSnowInst.particles.length, 90, "Snow dots remain at default count when emojis are added");
+assert.strictEqual(emojiSnowInst.secondaryParticles.length, 20, "Configured number of snow emoji/symbol particles created");
+const allowedSymbols = new Set(["❄️", "❅", "❆", "*"]);
+for (const p of emojiSnowInst.secondaryParticles) {
+  assert(allowedSymbols.has(p.emoji), `Particle uses configured emoji/symbol (got ${p.emoji})`);
+  assert(p.size >= 16 && p.size <= 24, `Particle size within emojiSizeMin..emojiSizeMax (got ${p.size})`);
+  assert.strictEqual(p.color, "#CCE8FF", "Particle stores configured emojiColor");
+  assert.strictEqual(p.direction, "down", "Snow emojis fall downward");
+}
+
+const emojisOnlySnowInst = createInstance({
+  snow: {
+    count: 0,
+    emojis: ["❄️", "☃️"],
+    emojiCount: 15
+  }
+});
+emojisOnlySnowInst.intensityScale = 1.6;
+emojisOnlySnowInst.initSnow(1920, 1080);
+assert.strictEqual(emojisOnlySnowInst.particles.length, 0, "count: 0 disables circular snow dots");
+assert.strictEqual(emojisOnlySnowInst.secondaryParticles.length, 24, "emojiCount scales with intensity (15 * 1.6 = 24)");
+
+const zeroEmojiCountInst = createInstance({
+  snow: {
+    emojis: ["❄️"],
+    emojiCount: 0
+  }
+});
+zeroEmojiCountInst.intensityScale = 1.0;
+zeroEmojiCountInst.initSnow(1920, 1080);
+assert.strictEqual(zeroEmojiCountInst.secondaryParticles.length, 0, "emojiCount: 0 disables emoji particles");
+
+// Test renderEmojiLayer wind drift and horizontal wrap
+const mockCtx = {
+  globalAlpha: 1,
+  setTransform: function () {},
+  drawImage: function () {}
+};
+const testEmojiParticle = [{
+  x: 1935,
+  y: 100,
+  vy: 2,
+  size: 20,
+  direction: "down",
+  sway: 0,
+  swaySpeed: 0,
+  swayAmount: 0,
+  rotation: 0,
+  rotSpeed: 0.01,
+  alpha: 0.9,
+  sprite: null
+}];
+emojiSnowInst.renderEmojiLayer(mockCtx, testEmojiParticle, 1920, 1080, 1, 20);
+assert.strictEqual(testEmojiParticle[0].x, -30, "Emoji drifting past right edge wraps to left margin");
+assert.strictEqual(testEmojiParticle[0].y, 102, "Emoji advances downward by vy * step");
+console.log("  ✓ Snow emojis/symbols, dot-only/emoji-only modes, intensity scaling, and wind wrapping verified\n");
+
 console.log("ALL TESTS PASSED! 🎉");

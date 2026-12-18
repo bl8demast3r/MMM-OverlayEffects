@@ -88,11 +88,26 @@
       border-radius: 30px;
       padding: 10px 22px;
       display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
       align-items: center;
-      gap: 16px;
+      gap: 12px 16px;
+      max-width: calc(100vw - 32px);
       z-index: 100000;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
       pointer-events: auto;
+    }
+    .snow-symbols-control {
+      display: none;
+      align-items: center;
+      gap: 8px;
+    }
+    .snow-symbols-control.visible {
+      display: flex;
+    }
+    .snow-symbols-control input {
+      width: 140px;
+      cursor: text;
     }
     .preview-controls label {
       font-size: 0.85rem;
@@ -179,6 +194,11 @@
     <label for="date-picker">Simulate Date:</label>
     <input type="date" id="date-picker" value="2026-10-02">
 
+    <span class="snow-symbols-control" id="snow-symbols-control">
+      <label for="snow-symbols">Symbols:</label>
+      <input type="text" id="snow-symbols" placeholder="❄️ ❅ ❆ *" title="Space- or comma-separated emojis or symbols for snow">
+    </span>
+
     <span class="active-badge" id="active-badge">AUTO: spiderwebs</span>
     <span class="fps" id="fps">-- fps</span>
   </div>
@@ -207,6 +227,8 @@
       const effectSelect = document.getElementById("effect-select");
       const intensitySelect = document.getElementById("intensity-select");
       const datePicker = document.getElementById("date-picker");
+      const snowSymbolsControl = document.getElementById("snow-symbols-control");
+      const snowSymbolsInput = document.getElementById("snow-symbols");
       const activeBadge = document.getElementById("active-badge");
 
       let instance = null;
@@ -231,6 +253,8 @@
         const pickedDate = datePicker.value;
 
         instance.config.intensity = selectedIntensity;
+        const customSymbols = snowSymbolsInput.value.trim();
+        instance.config.snow.emojis = customSymbols ? customSymbols.split(/[\s,]+/).filter(Boolean) : [];
         if (selectedEffect === "auto") {
           instance.config.forceEffect = null;
           instance.config.testDate = pickedDate;
@@ -246,6 +270,7 @@
         container.appendChild(dom);
 
         const current = instance.currentEffect;
+        snowSymbolsControl.classList.toggle("visible", current === "snow");
         activeBadge.textContent = current ? "ACTIVE: " + current : "ACTIVE: none";
         activeBadge.style.background = current ? "#30d158" : "#8e8e93";
       }
@@ -260,6 +285,10 @@
 
       datePicker.addEventListener("change", function () {
         effectSelect.value = "auto";
+        renderModule();
+      });
+
+      snowSymbolsInput.addEventListener("input", function () {
         renderModule();
       });
 

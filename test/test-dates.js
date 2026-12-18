@@ -247,4 +247,97 @@ assert.strictEqual(sidesWithTop.bulbs.length - topOnly.bulbs.length, sidesOnly.b
 assert.strictEqual(lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: [] })).bulbs.length, 0, "No edges, no bulbs");
 console.log(`  ✓ ${full.bulbs.length} bulbs on 1920x1080, hugging the edges and spaced apart in the corners\n`);
 
+// 13. Canvas & Raspberry Pi performance optimizations
+console.log("13. Testing Performance Optimizations");
+assert.strictEqual(registeredModule.defaults.maxFps, null, "maxFps defaults to null (native refresh rate)");
+assert.strictEqual(registeredModule.defaults.renderScale, 1, "renderScale defaults to 1");
+assert.strictEqual(createInstance({ renderScale: 0.5 }).getRenderScale(), 0.5, "renderScale 0.5 accepted");
+assert.strictEqual(createInstance({ renderScale: 0.1 }).getRenderScale(), 0.25, "renderScale clamped at minimum 0.25");
+assert.strictEqual(createInstance({ renderScale: 2 }).getRenderScale(), 1, "renderScale clamped at maximum 1");
+assert.strictEqual(createInstance({ renderScale: 0 }).getRenderScale(), 1, "Invalid renderScale falls back to 1");
+
+const defaultSnowInst = createInstance();
+defaultSnowInst.intensityScale = 1.0;
+defaultSnowInst.initSnow(1920, 1080);
+const snowAlphaSet = new Set();
+const snowRadiusSet = new Set();
+for (const p of defaultSnowInst.particles) {
+  snowAlphaSet.add(p.alpha);
+  snowRadiusSet.add(p.radius);
+  assert.strictEqual(Math.round(p.radius * 2), p.radius * 2, `Snowflake radius quantized to 0.5px (got ${p.radius})`);
+  assert(Math.abs(Math.round(p.alpha * 10) - p.alpha * 10) < 1e-9, `Snowflake alpha quantized to 0.1 steps (got ${p.alpha})`);
+}
+assert(snowAlphaSet.size <= 6, `Snowflake alpha uses at most 6 opacity levels (got ${snowAlphaSet.size})`);
+assert(snowRadiusSet.size <= 7, `Default snowflake radii use at most 7 sprite sizes (got ${snowRadiusSet.size})`);
+
+// Quantized emoji sizes (4px buckets for 22..42 -> at most 6 distinct sizes)
+const heartsInst = createInstance({ hearts: { count: 80 } });
+heartsInst.intensityScale = 1.0;
+heartsInst.initEmojis(1920, 1080, heartsInst.config.hearts);
+const emojiSizes = new Set(heartsInst.particles.map((p) => p.size));
+assert(emojiSizes.size <= 6, `Emoji sizes bucketed to <= 6 cached sizes (got ${emojiSizes.size})`);
+for (const sz of emojiSizes) {
+  assert(sz >= 22 && sz <= 42, `Bucketed emoji size stays within 22..42 (got ${sz})`);
+}
+
+// Sprite-based renderSnowLayer updates position, wraps, and minimizes globalAlpha switches
+let drawCalls = 0;
+let alphaChanges = 0;
+let lastAlpha = 1;
+const snowMockCtx = {
+  _alpha: 1,
+  get globalAlpha() { return this._alpha; },
+  set globalAlpha(v) {
+    if (v !== lastAlpha) {
+      alphaChanges++;
+      lastAlpha = v;
+    }
+    this._alpha = v;
+  },
+  drawImage: function () { drawCalls++; }
+};
+const fakeSprite = { canvas: {}, half: 3 };
+const snowTestParticles = [
+  { x: 100, y: 100, radius: 2, sprite: fakeSprite, speedY: 1.5, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.5 },
+  { x: 200, y: 100, radius: 2, sprite: fakeSprite, speedY: 1.5, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.5 },
+  { x: 1921, y: 1080, radius: 2, sprite: fakeSprite, speedY: 3.0, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.8 }
+];
+defaultSnowInst.renderSnowLayer(snowMockCtx, snowTestParticles, 1920, 1080, 1, 0.5);
+assert.strictEqual(drawCalls, 3, "Each snowflake with a sprite is drawn via drawImage");
+assert.strictEqual(alphaChanges, 3, "Alpha only switches once per bucket (0.5 -> 0.8 -> reset to 1)");
+assert.strictEqual(snowTestParticles[0].x, 100.5, "Snowflake moves horizontally by wind");
+assert.strictEqual(snowTestParticles[0].y, 101.5, "Snowflake moves downward by speedY");
+assert.strictEqual(snowTestParticles[2].y, -2, "Snowflake passing bottom wraps to top");
+
+// Scaled canvas sizing and draw coordinates
+const scaledCanvas = { width: 0, height: 0 };
+const scaledInst = createInstance({ renderScale: 0.5 });
+scaledInst.renderScale = scaledInst.getRenderScale();
+scaledInst.sizeCanvas(scaledCanvas, 1080, 1920, scaledInst.renderScale);
+assert.strictEqual(scaledCanvas.width, 540, "Scaled canvas width is half of 1080");
+assert.strictEqual(scaledCanvas.height, 960, "Scaled canvas height is half of 1920");
+
+let lastDrawX = null;
+let lastDrawY = null;
+const scaledMockCtx = {
+  globalAlpha: 1,
+  drawImage: function (img, dx, dy) {
+    if (img) {
+      lastDrawX = dx;
+      lastDrawY = dy;
+    }
+  }
+};
+const scaledFlake = [{ x: 200, y: 400, radius: 2, sprite: { canvas: {}, half: 2 }, speedY: 0, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.8 }];
+scaledInst.renderSnowLayer(scaledMockCtx, scaledFlake, 1080, 1920, 1, 0);
+assert.strictEqual(lastDrawX, 98, "Scaled snow blit x = 200 * 0.5 - 2");
+assert.strictEqual(lastDrawY, 198, "Scaled snow blit y = 400 * 0.5 - 2");
+
+// Canvas GPU buffer release helper
+const fakeCanvas = { width: 1920, height: 1080 };
+defaultSnowInst.releaseCanvas(fakeCanvas);
+assert.strictEqual(fakeCanvas.width, 0, "releaseCanvas resets width to 0");
+assert.strictEqual(fakeCanvas.height, 0, "releaseCanvas resets height to 0");
+console.log("  ✓ Dot sprite blitting, alpha/size quantization, maxFps, renderScale, and canvas cleanup verified\n");
+
 console.log("ALL TESTS PASSED! 🎉");

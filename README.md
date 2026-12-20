@@ -292,7 +292,7 @@ Open `preview.html` in any modern browser (double-click it, or `firefox preview.
 - **Christmas lights drawn once**: The wire and unlit bulbs are drawn a single time onto their own layer. Each frame only copies one small pre-rendered glow image per bulb (about 90 on a 1080p screen). With `twinkle: false`, the lights cost nothing per frame.
 - **CSS spider animation**: The spider swing runs as a CSS transform animation on the GPU compositor, with no JavaScript.
 - **Pauses when hidden**: Animation stops when MagicMirror hides the module (`suspend()`) or when the page becomes hidden (`visibilitychange`), for example via a screensaver or a module that hides all modules. Modules that only switch off the HDMI output do not hide modules, so the animation keeps running in that case.
-- **Raspberry Pi tip**: MagicMirror² disables Electron GPU acceleration by default (`--use-gl=disabled`), which forces CPU compositing for fullscreen overlays. Setting `ELECTRON_ENABLE_GPU=1` in your MagicMirror start script (alongside optional `maxFps` / `renderScale` settings) significantly reduces CPU usage on Raspberry Pi 4/5.
+- **Raspberry Pi tip**: MagicMirror² turns off Electron's GPU acceleration by default (`app.disableHardwareAcceleration()` in `js/electron.js`) unless it is started with `ELECTRON_ENABLE_GPU=1`, which forces CPU compositing for fullscreen overlays. Setting `ELECTRON_ENABLE_GPU=1` in your MagicMirror start script (alongside optional `maxFps` / `renderScale` settings) significantly reduces CPU usage on Raspberry Pi 4/5.
 
 ---
 

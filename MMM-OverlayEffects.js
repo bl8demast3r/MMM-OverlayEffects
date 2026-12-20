@@ -80,7 +80,12 @@ Module.register("MMM-OverlayEffects", {
       sizeMin: 1.5,
       sizeMax: 4.5,
       wind: 0.3,
-      showLights: true // Christmas lights around the screen edges
+      showLights: true, // Christmas lights around the screen edges
+      emojis: [], // optional emojis or symbols (e.g. ["❄️", "❅", "❆", "☃️", "*"])
+      emojiCount: 25, // number of emoji/symbol particles when emojis is non-empty
+      emojiSizeMin: 14, // min font size in px for emojis/symbols
+      emojiSizeMax: 28, // max font size in px for emojis/symbols
+      emojiColor: "#FFFFFF" // fill color for monochrome text symbols (e.g. "❅", "❆", "*")
     },
 
     // --- December: Christmas Lights (shown with snow and Santas) ---
@@ -209,6 +214,7 @@ Module.register("MMM-OverlayEffects", {
     this.rockets = [];
     this.sparks = [];
     this.sparkPool = [];
+    this.emojiSprites = {};
 
     this.intensityScale = 1.0;
     if (this.config.intensity === "low") {
@@ -784,6 +790,7 @@ Module.register("MMM-OverlayEffects", {
     this.rockets = [];
     this.sparks = [];
     this.sparkPool = [];
+    this.emojiSprites = {};
   },
 
   startCanvasAnimation: function () {
@@ -855,9 +862,9 @@ Module.register("MMM-OverlayEffects", {
     return { canvas: sprite, half: size / 2 };
   },
 
-  // Rasterizes an emoji once at its exact display size. Drawing color emoji
+  // Rasterizes an emoji or text symbol once at its exact display size. Drawing
   // glyphs with fillText every frame is far more expensive than a bitmap blit.
-  createEmojiSprite: function (emoji, size) {
+  createEmojiSprite: function (emoji, size, color) {
     const font = size + OVERLAY_EMOJI_FONT;
     const sprite = document.createElement("canvas");
     let sctx = sprite.getContext("2d");
@@ -866,21 +873,52 @@ Module.register("MMM-OverlayEffects", {
     sctx.textBaseline = "middle";
     const m = sctx.measureText(emoji);
     const pad = 2;
-    const left = Math.ceil(m.actualBoundingBoxLeft || size * 0.6) + pad;
-    const right = Math.ceil(m.actualBoundingBoxRight || size * 0.6) + pad;
-    const top = Math.ceil(m.actualBoundingBoxAscent || size * 0.6) + pad;
-    const bottom = Math.ceil(m.actualBoundingBoxDescent || size * 0.6) + pad;
+    const hasMetrics = typeof m.actualBoundingBoxLeft === "number" &&
+      typeof m.actualBoundingBoxRight === "number" &&
+      typeof m.actualBoundingBoxAscent === "number" &&
+      typeof m.actualBoundingBoxDescent === "number";
+    const left = Math.ceil(hasMetrics ? Math.max(0, m.actualBoundingBoxLeft) : size * 0.6) + pad;
+    const right = Math.ceil(hasMetrics ? Math.max(0, m.actualBoundingBoxRight) : size * 0.6) + pad;
+    const top = Math.ceil(hasMetrics ? Math.max(0, m.actualBoundingBoxAscent) : size * 0.6) + pad;
+    const bottom = Math.ceil(hasMetrics ? Math.max(0, m.actualBoundingBoxDescent) : size * 0.6) + pad;
 
     sprite.width = left + right;
     sprite.height = top + bottom;
     // Resizing resets context state
     sctx = sprite.getContext("2d");
     sctx.font = font;
+    // Color emoji fonts ignore fillStyle; monochrome text symbols (e.g. "❅", "*") use it
+    sctx.fillStyle = color || "#FFFFFF";
     sctx.textAlign = "center";
     sctx.textBaseline = "middle";
     sctx.fillText(emoji, left, top);
     // Offsets place the glyph anchor exactly where fillText(emoji, 0, 0) would
     return { canvas: sprite, offsetX: -left, offsetY: -top };
+  },
+
+  getEmojiSprite: function (emoji, size, color) {
+    if (typeof document === "undefined") return null;
+    const fill = color || "#FFFFFF";
+    const key = emoji + "\0" + size + "\0" + fill;
+    if (!this.emojiSprites) this.emojiSprites = {};
+    if (!this.emojiSprites[key]) {
+      this.emojiSprites[key] = this.createEmojiSprite(emoji, size, fill);
+    }
+    return this.emojiSprites[key];
+  },
+
+  normalizeEmojis: function (emojis) {
+    if (typeof emojis === "string") {
+      return emojis.trim().length > 0 ? [emojis] : [];
+    }
+    if (!Array.isArray(emojis)) return [];
+    const result = [];
+    for (let i = 0; i < emojis.length; i++) {
+      if (typeof emojis[i] === "string" && emojis[i].trim().length > 0) {
+        result.push(emojis[i]);
+      }
+    }
+    return result;
   },
 
   // --- SNOW ---
@@ -906,7 +944,7 @@ Module.register("MMM-OverlayEffects", {
 
   initSnow: function (w, h) {
     const cfg = this.config.snow;
-    const count = Math.round(cfg.count * this.intensityScale);
+    const count = Math.max(0, Math.round((cfg.count != null ? cfg.count : 90) * this.intensityScale));
     this.particles = [];
     for (let i = 0; i < count; i++) {
       this.particles.push(this.createSnowflake(
@@ -918,6 +956,25 @@ Module.register("MMM-OverlayEffects", {
       ));
     }
     this.sortByAlpha(this.particles);
+
+    // Optional emojis or symbols falling with the snow
+    this.secondaryParticles = [];
+    const snowEmojis = this.normalizeEmojis(cfg.emojis);
+    if (snowEmojis.length > 0) {
+      const emojiCount = Math.max(0, Math.round((cfg.emojiCount != null ? cfg.emojiCount : 25) * this.intensityScale));
+      const emojiCfg = {
+        emojis: snowEmojis,
+        direction: "down",
+        speedMin: cfg.speedMin,
+        speedMax: cfg.speedMax,
+        sizeMin: cfg.emojiSizeMin != null ? cfg.emojiSizeMin : 14,
+        sizeMax: cfg.emojiSizeMax != null ? cfg.emojiSizeMax : 28,
+        emojiColor: cfg.emojiColor || "#FFFFFF"
+      };
+      for (let j = 0; j < emojiCount; j++) {
+        this.secondaryParticles.push(this.createEmojiParticle(w, h, emojiCfg, true));
+      }
+    }
   },
 
   // --- FIREWORKS ---
@@ -1050,12 +1107,14 @@ Module.register("MMM-OverlayEffects", {
   },
 
   createEmojiParticle: function (w, h, cfg, initial) {
-    const emojis = cfg.emojis && cfg.emojis.length ? cfg.emojis : ["✨"];
+    const normalized = this.normalizeEmojis(cfg.emojis);
+    const emojis = normalized.length ? normalized : ["✨"];
     const direction = cfg.direction || "down";
     const speedMin = cfg.speedMin || 1.2;
     const speedMax = cfg.speedMax || 2.5;
     const sizeMin = cfg.sizeMin || 24;
     const sizeMax = cfg.sizeMax || 42;
+    const color = cfg.emojiColor || cfg.color || "#FFFFFF";
 
     // Whole pixel font sizes so each sprite renders crisply at 1:1
     const size = Math.round(this.randomRange(sizeMin, sizeMax));
@@ -1077,7 +1136,8 @@ Module.register("MMM-OverlayEffects", {
       vy: vy,
       size: size,
       emoji: emoji,
-      sprite: typeof document !== "undefined" ? this.createEmojiSprite(emoji, size) : null,
+      color: color,
+      sprite: this.getEmojiSprite(emoji, size, color),
       direction: direction,
       sway: Math.random() * OVERLAY_TAU,
       swaySpeed: Math.random() * 0.025 + 0.012,
@@ -1292,7 +1352,11 @@ Module.register("MMM-OverlayEffects", {
     ctx.clearRect(0, 0, w, h);
 
     if (this.currentEffect === "snow") {
-      this.renderSnowLayer(ctx, this.particles, w, h, step, this.config.snow.wind || 0);
+      const wind = this.config.snow.wind || 0;
+      this.renderSnowLayer(ctx, this.particles, w, h, step, wind);
+      if (this.secondaryParticles.length > 0) {
+        this.renderEmojiLayer(ctx, this.secondaryParticles, w, h, step, wind);
+      }
       this.renderLights(ctx, step);
     } else if (this.currentEffect === "fireworks") {
       this.scheduleLaunches(step * OVERLAY_FRAME_MS);
@@ -1306,7 +1370,7 @@ Module.register("MMM-OverlayEffects", {
       }
       // Under the emojis so Santas fall in front of the lights
       this.renderLights(ctx, step);
-      this.renderEmojis(ctx, w, h, step);
+      this.renderEmojiLayer(ctx, this.particles, w, h, step, 0);
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1455,15 +1519,16 @@ Module.register("MMM-OverlayEffects", {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   },
 
-  renderEmojis: function (ctx, w, h, step) {
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i];
+  renderEmojiLayer: function (ctx, particles, w, h, step, wind) {
+    const drift = wind || 0;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
       p.sway += p.swaySpeed * step;
-      p.x += Math.sin(p.sway) * p.swayAmount * step;
+      p.x += (Math.sin(p.sway) * p.swayAmount + drift) * step;
       p.y += p.vy * step;
       p.rotation += p.rotSpeed * step;
 
-      // Wrap around screen
+      // Wrap around screen vertically
       if (p.direction === "up") {
         if (p.y < -p.size - 25) {
           p.y = h + p.size + 10;
@@ -1474,6 +1539,12 @@ Module.register("MMM-OverlayEffects", {
         p.x = Math.random() * w;
       }
 
+      // Wrap around screen horizontally (e.g. when wind is applied)
+      const margin = p.size + 10;
+      if (p.x > w + margin) p.x = -margin;
+      if (p.x < -margin) p.x = w + margin;
+
+      if (!p.sprite) continue;
       const cos = Math.cos(p.rotation);
       const sin = Math.sin(p.rotation);
       ctx.globalAlpha = p.alpha;

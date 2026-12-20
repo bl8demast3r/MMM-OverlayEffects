@@ -415,4 +415,44 @@ assert.strictEqual(fakeCanvas.width, 0, "releaseCanvas resets width to 0");
 assert.strictEqual(fakeCanvas.height, 0, "releaseCanvas resets height to 0");
 console.log("  ✓ Dot sprite blitting, alpha/size quantization, maxFps, renderScale, and canvas cleanup verified\n");
 
+// 15. maxFps keeps motion speed below 15 fps
+console.log("15. Testing maxFps Frame Steps");
+// Drives startRenderLoop by hand with fake frame timestamps and returns the steps it produced
+function runFrames(config, timestamps) {
+  const realRaf = global.requestAnimationFrame;
+  const realSetTimeout = global.setTimeout;
+  let pending = null;
+  global.requestAnimationFrame = function (cb) {
+    pending = cb;
+    return 1;
+  };
+  global.setTimeout = function (fn) {
+    fn();
+    return 1;
+  };
+  try {
+    const inst = createInstance(config);
+    const steps = [];
+    inst.startRenderLoop(function (step) {
+      steps.push(step);
+    });
+    for (const t of timestamps) pending(t);
+    inst.animationRunning = false;
+    return steps;
+  } finally {
+    global.requestAnimationFrame = realRaf;
+    global.setTimeout = realSetTimeout;
+  }
+}
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+const fps10 = runFrames({ maxFps: 10 }, [0, 100, 200]);
+assert(near(fps10[1], 6) && near(fps10[2], 6), `maxFps 10 advances 6 steps per frame, not capped at 4 (got ${fps10})`);
+const fps15 = runFrames({ maxFps: 15 }, [0, 1000 / 12]);
+assert(near(fps15[1], 5), `A late frame at maxFps 15 is not capped at 4 (got ${fps15})`);
+const uncappedStall = runFrames({ maxFps: null }, [0, 500]);
+assert.strictEqual(uncappedStall[1], 4, "Without maxFps a stall is still capped at 4 steps");
+const cappedStall = runFrames({ maxFps: 10 }, [0, 2000]);
+assert(near(cappedStall[1], 24), `With maxFps 10 a stall is capped at 4 frames' worth (24 steps, got ${cappedStall})`);
+console.log("  ✓ Capped frame rates keep full motion speed while stalls stay capped\n");
+
 console.log("ALL TESTS PASSED! 🎉");

@@ -904,6 +904,10 @@ Module.register("MMM-OverlayEffects", {
     this.lastFrameTime = null;
     const maxFps = this.config.maxFps;
     const minFrameMs = maxFps && maxFps > 0 ? 1000 / maxFps : 0;
+    // The step cap guards against huge jumps after a stall. A capped frame rate
+    // has longer frames by design, so scale the cap with it; otherwise motion
+    // slows down below 15 fps (where one frame is more than 4 steps).
+    const maxStep = OVERLAY_MAX_STEP * Math.max(1, minFrameMs / OVERLAY_FRAME_MS);
     const self = this;
 
     function scheduleNext(delayMs) {
@@ -926,7 +930,7 @@ Module.register("MMM-OverlayEffects", {
       // Frame step in units of 60 fps frames
       let step = 1;
       if (self.lastFrameTime !== null) {
-        step = Math.min(Math.max((now - self.lastFrameTime) / OVERLAY_FRAME_MS, 0), OVERLAY_MAX_STEP);
+        step = Math.min(Math.max((now - self.lastFrameTime) / OVERLAY_FRAME_MS, 0), maxStep);
       }
       self.lastFrameTime = now;
       onFrame(step);

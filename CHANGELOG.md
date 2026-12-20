@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Screenshots in the README.
 - ESLint configuration (including the module checker's package.json rules) with `lint` and `lint:fix` scripts.
 - Dependabot configuration, CHANGELOG and CODE_OF_CONDUCT.
+- Emoji and symbol snowflakes for the December snow effect: mix emojis or text symbols (e.g. `❄️`, `❅`, `❆`, `*`) in with the snow, drifting with the wind. New `snow` options: `emojis`, `emojiCount`, `emojiSizeMin`, `emojiSizeMax`, `emojiColor`. Set `snow.count: 0` for emoji-only snow. The preview has a matching Symbols field. ([#8](https://github.com/bl8demast3r/MMM-OverlayEffects/pull/8), thanks [realoliwer](https://github.com/realoliwer))
+- Performance options for Raspberry Pi: `maxFps` caps the frame rate without slowing motion down, and `renderScale` (0.25–1) draws the effects at a lower resolution to save CPU/GPU. Both are off by default. ([#9](https://github.com/bl8demast3r/MMM-OverlayEffects/pull/9), thanks [realoliwer](https://github.com/realoliwer))
+
+### Changed
+
+- Faster drawing: snowflakes are drawn from cached dot images, emoji images are shared between particles, and the animation also pauses while the page is hidden. Snowflake and emoji sizes and snowflake opacity are rounded to fewer steps so the cached images can be reused. ([#9](https://github.com/bl8demast3r/MMM-OverlayEffects/pull/9))
 
 ### Fixed
 

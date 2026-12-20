@@ -247,8 +247,83 @@ assert.strictEqual(sidesWithTop.bulbs.length - topOnly.bulbs.length, sidesOnly.b
 assert.strictEqual(lightsInst.layoutLights(W, H, Object.assign({}, lightsCfg, { edges: [] })).bulbs.length, 0, "No edges, no bulbs");
 console.log(`  ✓ ${full.bulbs.length} bulbs on 1920x1080, hugging the edges and spaced apart in the corners\n`);
 
-// 13. Canvas & Raspberry Pi performance optimizations
-console.log("13. Testing Performance Optimizations");
+// 13. Snow emojis & symbols
+console.log("13. Testing Snow Emojis and Symbols");
+const defaultSnowInst = createInstance();
+defaultSnowInst.intensityScale = 1.0;
+defaultSnowInst.initSnow(1920, 1080);
+assert.strictEqual(defaultSnowInst.particles.length, 90, "Default snow has 90 dot flakes");
+assert.strictEqual(defaultSnowInst.secondaryParticles.length, 0, "Default snow has no emoji particles");
+
+const emojiSnowInst = createInstance({
+  snow: {
+    emojis: ["❄️", "❅", "❆", "*", "", "  "],
+    emojiCount: 20,
+    emojiSizeMin: 16,
+    emojiSizeMax: 24,
+    emojiColor: "#CCE8FF"
+  }
+});
+emojiSnowInst.intensityScale = 1.0;
+emojiSnowInst.initSnow(1920, 1080);
+assert.strictEqual(emojiSnowInst.particles.length, 90, "Snow dots remain at default count when emojis are added");
+assert.strictEqual(emojiSnowInst.secondaryParticles.length, 20, "Configured number of snow emoji/symbol particles created");
+const allowedSymbols = new Set(["❄️", "❅", "❆", "*"]);
+for (const p of emojiSnowInst.secondaryParticles) {
+  assert(allowedSymbols.has(p.emoji), `Particle uses configured emoji/symbol (got ${p.emoji})`);
+  assert(p.size >= 16 && p.size <= 24, `Particle size within emojiSizeMin..emojiSizeMax (got ${p.size})`);
+  assert.strictEqual(p.color, "#CCE8FF", "Particle stores configured emojiColor");
+  assert.strictEqual(p.direction, "down", "Snow emojis fall downward");
+}
+
+const emojisOnlySnowInst = createInstance({
+  snow: {
+    count: 0,
+    emojis: ["❄️", "☃️"],
+    emojiCount: 15
+  }
+});
+emojisOnlySnowInst.intensityScale = 1.6;
+emojisOnlySnowInst.initSnow(1920, 1080);
+assert.strictEqual(emojisOnlySnowInst.particles.length, 0, "count: 0 disables circular snow dots");
+assert.strictEqual(emojisOnlySnowInst.secondaryParticles.length, 24, "emojiCount scales with intensity (15 * 1.6 = 24)");
+
+const zeroEmojiCountInst = createInstance({
+  snow: {
+    emojis: ["❄️"],
+    emojiCount: 0
+  }
+});
+zeroEmojiCountInst.intensityScale = 1.0;
+zeroEmojiCountInst.initSnow(1920, 1080);
+assert.strictEqual(zeroEmojiCountInst.secondaryParticles.length, 0, "emojiCount: 0 disables emoji particles");
+
+// Test renderEmojiLayer wind drift and horizontal wrap
+const mockCtx = {
+  globalAlpha: 1,
+  setTransform: function () {},
+  drawImage: function () {}
+};
+const testEmojiParticle = [{
+  x: 1935,
+  y: 100,
+  vy: 2,
+  size: 20,
+  direction: "down",
+  sway: 0,
+  swaySpeed: 0,
+  swayAmount: 0,
+  rotation: 0,
+  rotSpeed: 0.01,
+  alpha: 0.9,
+  sprite: null
+}];
+emojiSnowInst.renderEmojiLayer(mockCtx, testEmojiParticle, 1920, 1080, 1, 20);
+assert.strictEqual(testEmojiParticle[0].x, -30, "Emoji drifting past right edge wraps to left margin");
+assert.strictEqual(testEmojiParticle[0].y, 102, "Emoji advances downward by vy * step");
+console.log("  ✓ Snow emojis/symbols, dot-only/emoji-only modes, intensity scaling, and wind wrapping verified\n");
+// 14. Canvas & Raspberry Pi performance optimizations
+console.log("14. Testing Performance Optimizations");
 assert.strictEqual(registeredModule.defaults.maxFps, null, "maxFps defaults to null (native refresh rate)");
 assert.strictEqual(registeredModule.defaults.renderScale, 1, "renderScale defaults to 1");
 assert.strictEqual(createInstance({ renderScale: 0.5 }).getRenderScale(), 0.5, "renderScale 0.5 accepted");
@@ -256,12 +331,12 @@ assert.strictEqual(createInstance({ renderScale: 0.1 }).getRenderScale(), 0.25, 
 assert.strictEqual(createInstance({ renderScale: 2 }).getRenderScale(), 1, "renderScale clamped at maximum 1");
 assert.strictEqual(createInstance({ renderScale: 0 }).getRenderScale(), 1, "Invalid renderScale falls back to 1");
 
-const defaultSnowInst = createInstance();
-defaultSnowInst.intensityScale = 1.0;
-defaultSnowInst.initSnow(1920, 1080);
+const perfSnowInst = createInstance();
+perfSnowInst.intensityScale = 1.0;
+perfSnowInst.initSnow(1920, 1080);
 const snowAlphaSet = new Set();
 const snowRadiusSet = new Set();
-for (const p of defaultSnowInst.particles) {
+for (const p of perfSnowInst.particles) {
   snowAlphaSet.add(p.alpha);
   snowRadiusSet.add(p.radius);
   assert.strictEqual(Math.round(p.radius * 2), p.radius * 2, `Snowflake radius quantized to 0.5px (got ${p.radius})`);
@@ -302,7 +377,7 @@ const snowTestParticles = [
   { x: 200, y: 100, radius: 2, sprite: fakeSprite, speedY: 1.5, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.5 },
   { x: 1921, y: 1080, radius: 2, sprite: fakeSprite, speedY: 3.0, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.8 }
 ];
-defaultSnowInst.renderSnowLayer(snowMockCtx, snowTestParticles, 1920, 1080, 1, 0.5);
+perfSnowInst.renderSnowLayer(snowMockCtx, snowTestParticles, 1920, 1080, 1, 0.5);
 assert.strictEqual(drawCalls, 3, "Each snowflake with a sprite is drawn via drawImage");
 assert.strictEqual(alphaChanges, 3, "Alpha only switches once per bucket (0.5 -> 0.8 -> reset to 1)");
 assert.strictEqual(snowTestParticles[0].x, 100.5, "Snowflake moves horizontally by wind");
@@ -335,7 +410,7 @@ assert.strictEqual(lastDrawY, 198, "Scaled snow blit y = 400 * 0.5 - 2");
 
 // Canvas GPU buffer release helper
 const fakeCanvas = { width: 1920, height: 1080 };
-defaultSnowInst.releaseCanvas(fakeCanvas);
+perfSnowInst.releaseCanvas(fakeCanvas);
 assert.strictEqual(fakeCanvas.width, 0, "releaseCanvas resets width to 0");
 assert.strictEqual(fakeCanvas.height, 0, "releaseCanvas resets height to 0");
 console.log("  ✓ Dot sprite blitting, alpha/size quantization, maxFps, renderScale, and canvas cleanup verified\n");

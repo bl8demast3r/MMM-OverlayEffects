@@ -137,13 +137,18 @@ config: {
 
   // December: Snow
   snow: {
-    count: 90,                           // base snowflake count
+    count: 90,                           // base snowflake dot count (set to 0 to show only emojis/symbols)
     speedMin: 0.8,
     speedMax: 2.2,
     sizeMin: 1.5,
     sizeMax: 4.5,
     wind: 0.3,
-    showLights: true                     // Christmas lights around the screen edges
+    showLights: true,                    // Christmas lights around the screen edges
+    emojis: [],                          // optional emojis or symbols, e.g. ["❄️", "❅", "❆", "☃️", "*"]
+    emojiCount: 25,                      // number of emoji/symbol flakes when emojis is non-empty
+    emojiSizeMin: 14,                    // min font size (px) for emoji/symbol flakes
+    emojiSizeMax: 28,                    // max font size (px) for emoji/symbol flakes
+    emojiColor: "#FFFFFF"                // color for monochrome text symbols (e.g. "❅", "❆", "*")
   },
 
   // December: Christmas Lights (shown with snow and Santas)

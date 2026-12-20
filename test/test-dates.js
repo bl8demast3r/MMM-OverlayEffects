@@ -322,5 +322,137 @@ emojiSnowInst.renderEmojiLayer(mockCtx, testEmojiParticle, 1920, 1080, 1, 20);
 assert.strictEqual(testEmojiParticle[0].x, -30, "Emoji drifting past right edge wraps to left margin");
 assert.strictEqual(testEmojiParticle[0].y, 102, "Emoji advances downward by vy * step");
 console.log("  ✓ Snow emojis/symbols, dot-only/emoji-only modes, intensity scaling, and wind wrapping verified\n");
+// 14. Canvas & Raspberry Pi performance optimizations
+console.log("14. Testing Performance Optimizations");
+assert.strictEqual(registeredModule.defaults.maxFps, null, "maxFps defaults to null (native refresh rate)");
+assert.strictEqual(registeredModule.defaults.renderScale, 1, "renderScale defaults to 1");
+assert.strictEqual(createInstance({ renderScale: 0.5 }).getRenderScale(), 0.5, "renderScale 0.5 accepted");
+assert.strictEqual(createInstance({ renderScale: 0.1 }).getRenderScale(), 0.25, "renderScale clamped at minimum 0.25");
+assert.strictEqual(createInstance({ renderScale: 2 }).getRenderScale(), 1, "renderScale clamped at maximum 1");
+assert.strictEqual(createInstance({ renderScale: 0 }).getRenderScale(), 1, "Invalid renderScale falls back to 1");
+
+const perfSnowInst = createInstance();
+perfSnowInst.intensityScale = 1.0;
+perfSnowInst.initSnow(1920, 1080);
+const snowAlphaSet = new Set();
+const snowRadiusSet = new Set();
+for (const p of perfSnowInst.particles) {
+  snowAlphaSet.add(p.alpha);
+  snowRadiusSet.add(p.radius);
+  assert.strictEqual(Math.round(p.radius * 2), p.radius * 2, `Snowflake radius quantized to 0.5px (got ${p.radius})`);
+  assert(Math.abs(Math.round(p.alpha * 10) - p.alpha * 10) < 1e-9, `Snowflake alpha quantized to 0.1 steps (got ${p.alpha})`);
+}
+assert(snowAlphaSet.size <= 6, `Snowflake alpha uses at most 6 opacity levels (got ${snowAlphaSet.size})`);
+assert(snowRadiusSet.size <= 7, `Default snowflake radii use at most 7 sprite sizes (got ${snowRadiusSet.size})`);
+
+// Quantized emoji sizes (4px buckets for 22..42 -> at most 6 distinct sizes)
+const heartsInst = createInstance({ hearts: { count: 80 } });
+heartsInst.intensityScale = 1.0;
+heartsInst.initEmojis(1920, 1080, heartsInst.config.hearts);
+const emojiSizes = new Set(heartsInst.particles.map((p) => p.size));
+assert(emojiSizes.size <= 6, `Emoji sizes bucketed to <= 6 cached sizes (got ${emojiSizes.size})`);
+for (const sz of emojiSizes) {
+  assert(sz >= 22 && sz <= 42, `Bucketed emoji size stays within 22..42 (got ${sz})`);
+}
+
+// Sprite-based renderSnowLayer updates position, wraps, and minimizes globalAlpha switches
+let drawCalls = 0;
+let alphaChanges = 0;
+let lastAlpha = 1;
+const snowMockCtx = {
+  _alpha: 1,
+  get globalAlpha() { return this._alpha; },
+  set globalAlpha(v) {
+    if (v !== lastAlpha) {
+      alphaChanges++;
+      lastAlpha = v;
+    }
+    this._alpha = v;
+  },
+  drawImage: function () { drawCalls++; }
+};
+const fakeSprite = { canvas: {}, half: 3 };
+const snowTestParticles = [
+  { x: 100, y: 100, radius: 2, sprite: fakeSprite, speedY: 1.5, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.5 },
+  { x: 200, y: 100, radius: 2, sprite: fakeSprite, speedY: 1.5, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.5 },
+  { x: 1921, y: 1080, radius: 2, sprite: fakeSprite, speedY: 3.0, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.8 }
+];
+perfSnowInst.renderSnowLayer(snowMockCtx, snowTestParticles, 1920, 1080, 1, 0.5);
+assert.strictEqual(drawCalls, 3, "Each snowflake with a sprite is drawn via drawImage");
+assert.strictEqual(alphaChanges, 3, "Alpha only switches once per bucket (0.5 -> 0.8 -> reset to 1)");
+assert.strictEqual(snowTestParticles[0].x, 100.5, "Snowflake moves horizontally by wind");
+assert.strictEqual(snowTestParticles[0].y, 101.5, "Snowflake moves downward by speedY");
+assert.strictEqual(snowTestParticles[2].y, -2, "Snowflake passing bottom wraps to top");
+
+// Scaled canvas sizing and draw coordinates
+const scaledCanvas = { width: 0, height: 0 };
+const scaledInst = createInstance({ renderScale: 0.5 });
+scaledInst.renderScale = scaledInst.getRenderScale();
+scaledInst.sizeCanvas(scaledCanvas, 1080, 1920, scaledInst.renderScale);
+assert.strictEqual(scaledCanvas.width, 540, "Scaled canvas width is half of 1080");
+assert.strictEqual(scaledCanvas.height, 960, "Scaled canvas height is half of 1920");
+
+let lastDrawX = null;
+let lastDrawY = null;
+const scaledMockCtx = {
+  globalAlpha: 1,
+  drawImage: function (img, dx, dy) {
+    if (img) {
+      lastDrawX = dx;
+      lastDrawY = dy;
+    }
+  }
+};
+const scaledFlake = [{ x: 200, y: 400, radius: 2, sprite: { canvas: {}, half: 2 }, speedY: 0, sway: 0, swaySpeed: 0, swayWidth: 0, alpha: 0.8 }];
+scaledInst.renderSnowLayer(scaledMockCtx, scaledFlake, 1080, 1920, 1, 0);
+assert.strictEqual(lastDrawX, 98, "Scaled snow blit x = 200 * 0.5 - 2");
+assert.strictEqual(lastDrawY, 198, "Scaled snow blit y = 400 * 0.5 - 2");
+
+// Canvas GPU buffer release helper
+const fakeCanvas = { width: 1920, height: 1080 };
+perfSnowInst.releaseCanvas(fakeCanvas);
+assert.strictEqual(fakeCanvas.width, 0, "releaseCanvas resets width to 0");
+assert.strictEqual(fakeCanvas.height, 0, "releaseCanvas resets height to 0");
+console.log("  ✓ Dot sprite blitting, alpha/size quantization, maxFps, renderScale, and canvas cleanup verified\n");
+
+// 15. maxFps keeps motion speed below 15 fps
+console.log("15. Testing maxFps Frame Steps");
+// Drives startRenderLoop by hand with fake frame timestamps and returns the steps it produced
+function runFrames(config, timestamps) {
+  const realRaf = global.requestAnimationFrame;
+  const realSetTimeout = global.setTimeout;
+  let pending = null;
+  global.requestAnimationFrame = function (cb) {
+    pending = cb;
+    return 1;
+  };
+  global.setTimeout = function (fn) {
+    fn();
+    return 1;
+  };
+  try {
+    const inst = createInstance(config);
+    const steps = [];
+    inst.startRenderLoop(function (step) {
+      steps.push(step);
+    });
+    for (const t of timestamps) pending(t);
+    inst.animationRunning = false;
+    return steps;
+  } finally {
+    global.requestAnimationFrame = realRaf;
+    global.setTimeout = realSetTimeout;
+  }
+}
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+const fps10 = runFrames({ maxFps: 10 }, [0, 100, 200]);
+assert(near(fps10[1], 6) && near(fps10[2], 6), `maxFps 10 advances 6 steps per frame, not capped at 4 (got ${fps10})`);
+const fps15 = runFrames({ maxFps: 15 }, [0, 1000 / 12]);
+assert(near(fps15[1], 5), `A late frame at maxFps 15 is not capped at 4 (got ${fps15})`);
+const uncappedStall = runFrames({ maxFps: null }, [0, 500]);
+assert.strictEqual(uncappedStall[1], 4, "Without maxFps a stall is still capped at 4 steps");
+const cappedStall = runFrames({ maxFps: 10 }, [0, 2000]);
+assert(near(cappedStall[1], 24), `With maxFps 10 a stall is capped at 4 frames' worth (24 steps, got ${cappedStall})`);
+console.log("  ✓ Capped frame rates keep full motion speed while stalls stay capped\n");
 
 console.log("ALL TESTS PASSED! 🎉");

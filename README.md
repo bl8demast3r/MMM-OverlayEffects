@@ -109,6 +109,8 @@ An unknown effect name is ignored and logged as a warning in the browser console
 | `forceEffect` | `string \| null` | `null` | Force an effect regardless of date: `"spiderwebs"`, `"snow"`, `"fireworks"`, `"hearts"`, `"confetti"`, `"clovers"`, `"turkeys"`, `"santas"`, `"mirrored"`. Set to `null` for automatic calendar scheduling. |
 | `testDate` | `string \| null` | `null` | Simulate a date formatted as `"YYYY-MM-DD"`. |
 | `intensity` | `string` | `"medium"` | Particle count multiplier: `"low"` (0.55x), `"medium"` (1.0x), `"high"` (1.6x). |
+| `maxFps` | `number \| null` | `null` | Optional frame rate cap (e.g. `15` or `30` to reduce CPU/GPU usage on Raspberry Pi). `null` uses the display's native refresh rate. |
+| `renderScale` | `number` | `1` | Internal canvas resolution scale (`0.25`–`1.0`). Setting `0.5` renders ¼ as many pixels while keeping particle size and motion identical on screen. |
 | `checkInterval` | `number` | `600000` | Fallback interval (ms) for re-checking the date. A check also runs automatically just after midnight, so effects switch on time. |
 | `enabledEffects` | `object` | *(all true)* | Turn individual effects on or off, e.g. `{ snow: false }`. Effects you don't list stay enabled. |
 | `customSchedules` | `array` | `[]` | Add custom recurring events or birthdays (see below). |
@@ -285,11 +287,12 @@ Open `preview.html` in any modern browser (double-click it, or `firefox preview.
 - **No input blocking**: The overlay uses `pointer-events: none`, so touches and clicks pass through to the modules underneath.
 - **Single canvas, one animation loop**: Particle effects draw to one fullscreen 2D canvas using `requestAnimationFrame`.
 - **Cached emoji images**: Each emoji is drawn once into a small image and then copied every frame. Redrawing color emoji text every frame is much slower; this makes the emoji effects roughly 3–4x cheaper per frame.
-- **Fewer drawing state changes**: Snowflakes with the same opacity are filled together, confetti is grouped by color, and fireworks sparks are reused instead of being created and garbage-collected.
-- **Same speed at any refresh rate**: Movement is based on elapsed time, so effects look the same on 60 Hz and high-refresh displays.
+- **Fewer drawing state changes**: Snowflakes reuse pre-rendered dot sprites grouped into 6 opacity levels, confetti is grouped by color, and fireworks sparks are reused instead of being created and garbage-collected.
+- **Same speed at any refresh rate**: Movement is based on elapsed time, so effects look the same on 60 Hz and high-refresh displays, and `maxFps` can cap the frame rate without slowing motion down.
 - **Christmas lights drawn once**: The wire and unlit bulbs are drawn a single time onto their own layer. Each frame only copies one small pre-rendered glow image per bulb (about 90 on a 1080p screen). With `twinkle: false`, the lights cost nothing per frame.
 - **CSS spider animation**: The spider swing runs as a CSS transform animation on the GPU compositor, with no JavaScript.
-- **Pauses when hidden**: Animation stops when MagicMirror hides the module (`suspend()`), for example via a screensaver or a module that hides all modules. Modules that only switch off the HDMI output do not hide modules, so the animation keeps running in that case.
+- **Pauses when hidden**: Animation stops when MagicMirror hides the module (`suspend()`) or when the page becomes hidden (`visibilitychange`), for example via a screensaver or a module that hides all modules. Modules that only switch off the HDMI output do not hide modules, so the animation keeps running in that case.
+- **Raspberry Pi tip**: MagicMirror² disables Electron GPU acceleration by default (`--use-gl=disabled`), which forces CPU compositing for fullscreen overlays. Setting `ELECTRON_ENABLE_GPU=1` in your MagicMirror start script (alongside optional `maxFps` / `renderScale` settings) significantly reduces CPU usage on Raspberry Pi 4/5.
 
 ---
 

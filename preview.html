@@ -97,17 +97,24 @@
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
       pointer-events: auto;
     }
-    .snow-symbols-control {
+    .snow-symbols-control, .snowmen-control {
       display: none;
       align-items: center;
       gap: 8px;
     }
-    .snow-symbols-control.visible {
+    .snow-symbols-control.visible, .snowmen-control.visible {
       display: flex;
     }
     .snow-symbols-control input {
       width: 140px;
       cursor: text;
+    }
+    .snowmen-control input {
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      margin: 0;
+      accent-color: #0a84ff;
     }
     .preview-controls label {
       font-size: 0.85rem;
@@ -199,6 +206,13 @@
       <input type="text" id="snow-symbols" placeholder="❄️ ❅ ❆ *" title="Space- or comma-separated emojis or symbols for snow">
     </span>
 
+    <span class="snowmen-control" id="snowmen-control">
+      <input type="checkbox" id="snow-snowmen" title="Snowballs that roam the screen, grow and build snowmen">
+      <label for="snow-snowmen">Snowmen</label>
+      <input type="checkbox" id="snow-king" title="Crown every finished snowman king, to see one without waiting">
+      <label for="snow-king">Always king</label>
+    </span>
+
     <span class="active-badge" id="active-badge">AUTO: spiderwebs</span>
     <span class="fps" id="fps">-- fps</span>
   </div>
@@ -229,6 +243,9 @@
       const datePicker = document.getElementById("date-picker");
       const snowSymbolsControl = document.getElementById("snow-symbols-control");
       const snowSymbolsInput = document.getElementById("snow-symbols");
+      const snowmenControl = document.getElementById("snowmen-control");
+      const snowSnowmenInput = document.getElementById("snow-snowmen");
+      const snowKingInput = document.getElementById("snow-king");
       const activeBadge = document.getElementById("active-badge");
 
       let instance = null;
@@ -255,6 +272,9 @@
         instance.config.intensity = selectedIntensity;
         const customSymbols = snowSymbolsInput.value.trim();
         instance.config.snow.emojis = customSymbols ? customSymbols.split(/[\s,]+/).filter(Boolean) : [];
+        instance.config.snow.showSnowmen = snowSnowmenInput.checked;
+        instance.config.santas.showSnowmen = snowSnowmenInput.checked;
+        if (snowKingInput.checked) instance.config.snowmen.kingChance = 1;
         if (selectedEffect === "auto") {
           instance.config.forceEffect = null;
           instance.config.testDate = pickedDate;
@@ -271,6 +291,7 @@
 
         const current = instance.currentEffect;
         snowSymbolsControl.classList.toggle("visible", current === "snow");
+        snowmenControl.classList.toggle("visible", current === "snow" || current === "santas");
         activeBadge.textContent = current ? "ACTIVE: " + current : "ACTIVE: none";
         activeBadge.style.background = current ? "#30d158" : "#8e8e93";
       }
@@ -289,6 +310,14 @@
       });
 
       snowSymbolsInput.addEventListener("input", function () {
+        renderModule();
+      });
+
+      snowSnowmenInput.addEventListener("change", function () {
+        renderModule();
+      });
+
+      snowKingInput.addEventListener("change", function () {
         renderModule();
       });
 

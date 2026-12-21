@@ -26,13 +26,13 @@ It sits in the `fullscreen_above` region and draws effects across the whole mirr
 | Date / Range | Effect | Visual Description |
 | :--- | :--- | :--- |
 | **October** *(All month)* | **Spider Webs** 🕸️ | SVG spider webs in the screen corners with a spider swinging on a silk thread, plus a spider that scuttles across the screen every so often along a random, wandering path. |
-| **December** *(Dec 1–23, 26–30)* | **Snow & Christmas Lights** ❄️🎄 | Snowflakes of varied size and opacity drifting and swaying down the screen, framed by strings of colored bulbs around the screen edges that slowly twinkle. |
+| **December** *(Dec 1–23, 26–30)* | **Snow & Christmas Lights** ❄️🎄 | Snowflakes of varied size and opacity drifting and swaying down the screen, framed by strings of colored bulbs around the screen edges that slowly twinkle. Optionally, snowballs roam the screen and build snowmen that come to life ([`showSnowmen`](#snowmen-optional)). |
 | **July 1 – 4** | **Fireworks** 🎆 | Rockets launching upwards and bursting into multi-colored sparks. |
 | **February 14** *(Valentine's)* | **Hearts & Emojis** 😍 | Hearts and heart-eyes emojis (`❤️`, `💖`, `💕`, `💓`, `😍`, `🥰`, `💘`) floating upwards. |
 | **New Year’s Eve & Day** *(Dec 31, Jan 1)* | **Confetti** 🎉 | Tumbling 3D paper confetti fluttering downward. |
 | **March 17** *(St. Patrick’s Day)* | **Green Clovers** ☘️🍀 | Falling 3-leaf shamrock and 4-leaf clover emojis. |
 | **Thanksgiving** *(4th Thursday in Nov)* | **Turkeys** 🦃 | Falling, wobbling turkey emojis. |
-| **Christmas Eve & Day** *(Dec 24 – 25)* | **Falling Santas** 🎅 | Falling Santa emojis (`🎅`, `🤶`, `🧑‍🎄`) with light background snow and the Christmas lights. |
+| **Christmas Eve & Day** *(Dec 24 – 25)* | **Falling Santas** 🎅 | Falling Santa emojis (`🎅`, `🤶`, `🧑‍🎄`) with light background snow and the Christmas lights, plus optional snowmen ([`showSnowmen`](#snowmen-optional)). |
 | **April 1** *(April Fools' Day)* | **Mirrored Screen** 🪞 | The entire mirror, every module included, is flipped horizontally for the day. |
 
 > [!NOTE]
@@ -148,7 +148,29 @@ config: {
     emojiCount: 25,                      // number of emoji/symbol flakes when emojis is non-empty
     emojiSizeMin: 14,                    // min font size (px) for emoji/symbol flakes
     emojiSizeMax: 28,                    // max font size (px) for emoji/symbol flakes
-    emojiColor: "#FFFFFF"                // color for monochrome text symbols (e.g. "❅", "❆", "*")
+    emojiColor: "#FFFFFF",               // color for monochrome text symbols (e.g. "❅", "❆", "*")
+    showSnowmen: false                   // snowballs that roam the screen and build snowmen (see below)
+  },
+
+  // December: Snowmen (shown with snow or Santas when their showSnowmen is true)
+  snowmen: {
+    maxSnowballs: 3,                     // snowballs rolling at the same time
+    maxSnowmen: 2,                       // snowmen standing at the same time
+    spawnDelayMin: 12000,                // ms between new snowballs (random within this range)
+    spawnDelayMax: 24000,
+    headSpawnDelayMin: 2000,             // faster, while a two-ball snowman waits for its head
+    headSpawnDelayMax: 5000,
+    speedMin: 0.6,                       // rolling speed in px per frame
+    speedMax: 1.5,
+    startSize: 8,                        // starting snowball radius in px
+    maxSize: 30,                         // hard cap on a snowball's radius in px (a snowman is up to ~4.8x this tall, a king ~5.8x)
+    aliveMin: 10000,                     // ms a finished snowman comes to life (random within this range)
+    aliveMax: 25000,
+    kingChance: 0.005,                   // ultra rare: chance a finished snowman is crowned king (1 in 200)
+    kingAliveMin: 180000,                // ms a king snowman reigns (random within this range, up to 10 minutes)
+    kingAliveMax: 600000,
+    waitTime: 60000,                     // ms a two-ball snowman waits for its head before it melts
+    scarfColors: ["#FF3B30", "#0A84FF", "#34C759", "#FFCC00", "#BF5AF2"] // scarf and hat colors
   },
 
   // December: Christmas Lights (shown with snow and Santas)
@@ -219,12 +241,26 @@ config: {
     sizeMin: 28,
     sizeMax: 48,
     combineSnowWithSantas: true,         // light snowfall in background
-    showLights: true                     // Christmas lights around the screen edges
+    showLights: true,                    // Christmas lights around the screen edges
+    showSnowmen: false                   // snowballs that roam the screen and build snowmen (see below)
   }
 }
 ```
 
 Speeds are in pixels per 1/60th of a second, so effects move at the same speed on 60 Hz, 75 Hz or 144 Hz displays.
+
+### Snowmen (optional)
+
+Set `snow: { showSnowmen: true }` to add snowballs to the December snow, and `santas: { showSnowmen: true }` for the Christmas Santas days. Snowballs roll in from the screen edges and roam around on wandering paths, each growing at its own random rate up to `maxSize`:
+
+- When two snowballs meet, the bigger one stays put and the smaller one hops on top, making a two-ball snowman. A snowman only forms where its full height fits on the screen. While it waits for its head, a two-ball snowman glows faintly, with rings rippling out from it, as if calling for the third ball.
+- When another snowball rolls into a two-ball snowman, it hops on as the head. The finished snowman gets a face, carrot nose, stick arms, scarf and knit hat, and comes to life for a random time between `aliveMin` and `aliveMax`: it blinks, waves and hops around the screen, then melts away.
+- Very rarely (`kingChance`, 1 in 200 by default) a finished snowman is crowned **king**: a gold crown drops onto his head with a burst of sparkles, he grows a little bigger, and he wears a crimson cape and carries a gold scepter. A king reigns for `kingAliveMin`–`kingAliveMax` (3 to 10 minutes by default), waving more and hopping less than other snowmen, before he melts too.
+- Snowballs arrive slowly (every `spawnDelayMin`–`spawnDelayMax` ms). While a two-ball snowman waits for its head they come faster (`headSpawnDelayMin`–`headSpawnDelayMax`), and once it is finished they slow down again.
+- Roaming snowballs drift toward a nearby two-ball snowman, or toward each other, so snowmen actually get built. A two-ball snowman that gets no head within `waitTime` melts too.
+- Snowballs bounce off finished snowmen, and off each other once `maxSnowmen` are standing. After a while each snowball rolls away off the screen.
+
+`maxSize` is a hard cap, so snowmen never cover much of the screen: with the default 30px, a finished snowman is at most about 145px tall, and a king about 175px. Snowmen lower on the screen are drawn in front of higher ones, in front of the Christmas lights and, on the Santas days, behind the falling Santas.
 
 ---
 
@@ -278,7 +314,7 @@ Control the overlay from other modules, e.g. `MMM-Remote-Control`, voice assista
 
 ## Standalone Preview
 
-Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. No server is needed.
+Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. On the snow effect, a Symbols field tries out emoji or symbol snowflakes; on the snow and Santas effects, a Snowmen checkbox turns the snowmen on, and Always king crowns every finished snowman so you can see a king without waiting. No server is needed.
 
 ---
 

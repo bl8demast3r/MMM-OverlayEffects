@@ -5,7 +5,8 @@
  * - October: Spider webs in corners with hanging spider, plus a spider that
  *   crawls across the screen every so often
  * - December: Realistic gentle snowfall with twinkling Christmas lights
- *   strung around the screen edges
+ *   strung around the screen edges, and optional roaming snowballs that build
+ *   snowmen which come to life (also on the Santas days)
  * - July 1-4: Spectacular fireworks
  * - Feb 14: Floating hearts and heart-eyes emojis
  * - New Year’s Eve / Day (Dec 31, Jan 1): Vibrant falling 3D confetti
@@ -28,6 +29,19 @@ const OVERLAY_MAX_STEP = 4;
 const OVERLAY_TAU = Math.PI * 2;
 const OVERLAY_EFFECTS = ["spiderwebs", "snow", "fireworks", "hearts", "confetti", "clovers", "turkeys", "santas", "mirrored"];
 const OVERLAY_EMOJI_FONT = 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+// Snowmen: radius of the cached snowball image, and animation timings
+const OVERLAY_SNOWBALL_R = 96;
+const OVERLAY_STACK_FRAMES = 36; // a ball hopping onto a snowman
+const OVERLAY_APPEAR_FRAMES = 30; // face, arms, scarf and hat popping in
+const OVERLAY_MELT_MS = 3000;
+const OVERLAY_GLOW_FADE_FRAMES = 45; // the two-ball snowman's "calling" glow fading in or out
+const OVERLAY_GLOW_RING_FRAMES = 120; // one ring rippling out from it
+const OVERLAY_KING_SCALE = 1.2; // a king snowman grows this much bigger
+const OVERLAY_CORONATION_FRAMES = 60; // its crown dropping on and the king growing
+const OVERLAY_KING_COLOR = "#C8102E"; // crimson cape and scarf
+const OVERLAY_HEAD_PULL_PX = 350; // a roaming ball this close to a two-ball snowman heads for it
+const OVERLAY_BALL_PULL_PX = 300; // roaming balls this close drift toward each other
+const OVERLAY_BOUNCE_COOLDOWN_MS = 4000; // after a bounce, a ball ignores those pulls for a while
 
 Module.register("MMM-OverlayEffects", {
   defaults: {
@@ -91,7 +105,29 @@ Module.register("MMM-OverlayEffects", {
       emojiCount: 25, // number of emoji/symbol particles when emojis is non-empty
       emojiSizeMin: 14, // min font size in px for emojis/symbols
       emojiSizeMax: 28, // max font size in px for emojis/symbols
-      emojiColor: "#FFFFFF" // fill color for monochrome text symbols (e.g. "❅", "❆", "*")
+      emojiColor: "#FFFFFF", // fill color for monochrome text symbols (e.g. "❅", "❆", "*")
+      showSnowmen: false // snowballs that roam the screen, grow and build snowmen that come to life
+    },
+
+    // --- December: Snowmen (shown with snow or Santas when their showSnowmen is true) ---
+    snowmen: {
+      maxSnowballs: 3, // snowballs rolling at the same time
+      maxSnowmen: 2, // snowmen standing at the same time; other snowballs bounce off each other
+      spawnDelayMin: 12000, // ms between new snowballs (random within this range)
+      spawnDelayMax: 24000,
+      headSpawnDelayMin: 2000, // faster, while a two-ball snowman waits for its head
+      headSpawnDelayMax: 5000,
+      speedMin: 0.6, // rolling speed in px per frame
+      speedMax: 1.5,
+      startSize: 8, // starting snowball radius in px
+      maxSize: 30, // hard cap on a snowball's radius in px (a finished snowman is up to ~4.8x this tall, a king ~5.8x)
+      aliveMin: 10000, // ms a finished snowman comes to life (random within this range)
+      aliveMax: 25000,
+      kingChance: 0.005, // ultra rare: chance a finished snowman is crowned king (0.005 = 1 in 200)
+      kingAliveMin: 180000, // ms a king snowman reigns (random within this range, up to 10 minutes)
+      kingAliveMax: 600000,
+      waitTime: 60000, // ms a two-ball snowman waits for its head before it melts
+      scarfColors: ["#FF3B30", "#0A84FF", "#34C759", "#FFCC00", "#BF5AF2"] // scarf and hat colors
     },
 
     // --- December: Christmas Lights (shown with snow and Santas) ---
@@ -185,7 +221,8 @@ Module.register("MMM-OverlayEffects", {
       sizeMin: 28,
       sizeMax: 48,
       combineSnowWithSantas: true, // add light snow behind falling Santas
-      showLights: true // Christmas lights around the screen edges
+      showLights: true, // Christmas lights around the screen edges
+      showSnowmen: false // snowballs that roam the screen and build snowmen (see the snowmen options)
     },
 
     // Custom schedule overrides
@@ -228,6 +265,8 @@ Module.register("MMM-OverlayEffects", {
     this.sparkPool = [];
     this.dotSprites = {};
     this.emojiSprites = {};
+    this.snowmen = null;
+    this.snowballSprites = null;
 
     this.intensityScale = 1.0;
     if (this.config.intensity === "low") {
@@ -868,6 +907,7 @@ Module.register("MMM-OverlayEffects", {
     this.sparkPool = [];
     this.dotSprites = {};
     this.emojiSprites = {};
+    this.snowmen = null;
   },
 
   startCanvasAnimation: function () {
@@ -1094,6 +1134,895 @@ Module.register("MMM-OverlayEffects", {
         this.secondaryParticles.push(this.createEmojiParticle(w, h, emojiCfg, true));
       }
     }
+
+    // Optional snowballs that build snowmen along the bottom of the screen
+    this.snowmen = null;
+    if (cfg.showSnowmen && this.config.snowmen) {
+      this.initSnowmen();
+    }
+  },
+
+  // --- SNOWMEN ---
+  // Snowballs roll in from the screen edges and roam around on wandering paths,
+  // each growing at its own rate up to a size cap. Two that meet are stacked
+  // into a two-ball snowman; a third that rolls into it becomes the head, and
+  // the finished snowman comes to life and wanders about, like the crawling
+  // spider, before it melts. The update functions only change state, so the
+  // logic can be tested without a DOM.
+  initSnowmen: function () {
+    const cfg = this.config.snowmen;
+    this.snowmen = {
+      balls: [],
+      figures: [],
+      drawList: [],
+      building: false, // a two-ball snowman is waiting for its head
+      // The first snowball arrives a little sooner than the rest
+      spawnIn: this.randomRange(1000, Math.max(1000, cfg.spawnDelayMin * 0.5))
+    };
+  },
+
+  // Hard cap on every snowball's radius, so snowmen never cover much of the screen
+  getSnowballCap: function () {
+    return Math.max(4, Number(this.config.snowmen.maxSize) || 30);
+  },
+
+  createSnowball: function (x, y, heading, r) {
+    const cfg = this.config.snowmen;
+    const cap = this.getSnowballCap();
+    const start = Math.min(r, cap);
+    return {
+      x: x,
+      y: y,
+      r: start,
+      heading: heading,
+      turn: 0, // current turn rate; it drifts at random so the path curves
+      wobble: 0.003, // how fast the turn rate drifts
+      speed: this.randomRange(cfg.speedMin, cfg.speedMax),
+      growth: this.randomRange(0.006, 0.015), // radius gained per px rolled
+      maxR: this.randomRange(Math.max(start, cap * 0.6), cap),
+      roam: this.randomRange(12000, 28000), // ms on screen before it rolls away
+      cooldown: 0, // ms left in which pulls toward snowmen and other balls are ignored
+      angle: Math.random() * OVERLAY_TAU
+    };
+  },
+
+  // A new snowball just outside a random edge, aimed at a random spot inside
+  spawnSnowball: function (w, h) {
+    const r = Math.min(this.config.snowmen.startSize * this.randomRange(0.8, 1.2), this.getSnowballCap());
+    const edge = Math.floor(Math.random() * 4);
+    let x = -r;
+    let y = Math.random() * h;
+    if (edge === 0) {
+      x = Math.random() * w;
+      y = -r;
+    } else if (edge === 1) {
+      x = w + r;
+    } else if (edge === 2) {
+      x = Math.random() * w;
+      y = h + r;
+    }
+    const tx = this.randomRange(w * 0.2, w * 0.8);
+    const ty = this.randomRange(h * 0.2, h * 0.8);
+    return this.createSnowball(x, y, Math.atan2(ty - y, tx - x), r);
+  },
+
+  snowballsTouch: function (ax, ay, ar, bx, by, br) {
+    const dx = ax - bx;
+    const dy = ay - by;
+    const reach = ar + br;
+    return dx * dx + dy * dy <= reach * reach;
+  },
+
+  // Turns a heading part of the way toward a target angle
+  steerToward: function (heading, target, rate) {
+    let d = target - heading;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    return heading + d * Math.min(1, rate);
+  },
+
+  // Ball centers of a snowman, bottom to top, as y offsets from its feet
+  // (negative is up). Each ball sinks a little into the one below it.
+  snowmanTierOffsets: function (tiers) {
+    const ys = [];
+    for (let i = 0; i < tiers.length; i++) {
+      const r = tiers[i].r;
+      ys.push(i === 0 ? -r : ys[i - 1] - tiers[i - 1].r - r * 0.65);
+    }
+    return ys;
+  },
+
+  // A finished snowman with its hat is at most 4.8 base radii tall. A snowman
+  // only forms where it fits on the screen.
+  roomForSnowman: function (base, w, h) {
+    const feet = base.y + base.r;
+    return base.x >= base.r && base.x <= w - base.r && feet - base.r * 4.8 >= 0 && feet <= h;
+  },
+
+  // The bigger ball stays put as the base and the smaller one hops on top.
+  // The middle ball is kept at 65-80% of the base, and the head at 65-85%
+  // of the middle ball, so the snowman keeps classic proportions.
+  buildSnowman: function (a, b) {
+    const big = a.r >= b.r ? a : b;
+    const small = big === a ? b : a;
+    const baseR = big.r;
+    const colors = this.config.snowmen.scarfColors;
+    return {
+      x: big.x,
+      y: big.y + baseR, // feet
+      tiers: [{ r: baseR }, { r: Math.min(Math.max(small.r, baseR * 0.65), baseR * 0.8) }],
+      state: "stacking",
+      hop: { tier: 1, fromX: small.x, fromY: small.y, fromR: small.r, t: 0 },
+      timer: 0,
+      time: 0,
+      lift: 0,
+      glow: 0,
+      heading: Math.random() * OVERLAY_TAU,
+      turn: 0,
+      facing: small.x < big.x ? -1 : 1,
+      color: colors && colors.length ? colors[Math.floor(Math.random() * colors.length)] : "#FF3B30"
+    };
+  },
+
+  addSnowmanHead: function (fig, ball) {
+    const midR = fig.tiers[1].r;
+    fig.tiers.push({ r: Math.min(Math.max(ball.r, midR * 0.65), midR * 0.85) });
+    fig.state = "stacking";
+    fig.hop = { tier: 2, fromX: ball.x, fromY: ball.y, fromR: ball.r, t: 0 };
+    // Look toward the side the head came from
+    fig.facing = ball.x < fig.x ? -1 : 1;
+  },
+
+  // The center of the snowman ball a snowball touches, or null
+  snowmanTouch: function (f, b) {
+    const ys = this.snowmanTierOffsets(f.tiers);
+    for (let i = 0; i < f.tiers.length; i++) {
+      const cy = f.y + ys[i] - f.lift;
+      if (this.snowballsTouch(b.x, b.y, b.r, f.x, cy, f.tiers[i].r)) return { x: f.x, y: cy };
+    }
+    return null;
+  },
+
+  // True while a two-ball snowman is being stacked or is waiting for its head
+  isBuildingSnowman: function (figures) {
+    for (let k = 0; k < figures.length; k++) {
+      const f = figures[k];
+      if (f.state === "waiting" || (f.state === "stacking" && f.tiers.length === 2)) return true;
+    }
+    return false;
+  },
+
+  nextSpawnDelay: function (building) {
+    const cfg = this.config.snowmen;
+    return building
+      ? this.randomRange(cfg.headSpawnDelayMin, cfg.headSpawnDelayMax)
+      : this.randomRange(cfg.spawnDelayMin, cfg.spawnDelayMax);
+  },
+
+  nearestWaitingSnowman: function (b, figures, range) {
+    let best = null;
+    let bestDist = range * range;
+    for (let k = 0; k < figures.length; k++) {
+      const f = figures[k];
+      if (f.state !== "waiting") continue;
+      const dx = f.x - b.x;
+      const dy = f.y - f.tiers[0].r - b.y;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        best = f;
+        bestDist = d;
+      }
+    }
+    return best;
+  },
+
+  nearestRoamingBall: function (b, balls, range) {
+    let best = null;
+    let bestDist = range * range;
+    for (let i = 0; i < balls.length; i++) {
+      const o = balls[i];
+      if (o === b || o.roam <= 0 || o.cooldown > 0) continue;
+      const dx = o.x - b.x;
+      const dy = o.y - b.y;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        best = o;
+        bestDist = d;
+      }
+    }
+    return best;
+  },
+
+  // Turns a finished snowman into a king: a long reign, a crown, a cape and a
+  // scepter, and he grows a little bigger than the rest
+  crownSnowman: function (f) {
+    const cfg = this.config.snowmen;
+    f.king = true;
+    f.timer = this.randomRange(cfg.kingAliveMin, cfg.kingAliveMax);
+    f.color = OVERLAY_KING_COLOR;
+    f.crown = 0;
+    f.reign = 0;
+    f.kingRadii = f.tiers.map(function (t) {
+      return t.r;
+    });
+  },
+
+  startMelting: function (fig) {
+    fig.state = "melting";
+    fig.timer = OVERLAY_MELT_MS;
+    fig.lift = 0;
+  },
+
+  updateSnowmen: function (step, w, h) {
+    const s = this.snowmen;
+    const cfg = this.config.snowmen;
+    const ms = step * OVERLAY_FRAME_MS;
+
+    // Snowballs come slowly until two of them make a snowman, faster while it
+    // waits for its head, and slowly again once it is finished. On a change,
+    // the current wait is shortened or stretched right away.
+    const building = this.isBuildingSnowman(s.figures);
+    if (building !== s.building) {
+      const next = this.nextSpawnDelay(building);
+      s.spawnIn = building ? Math.min(s.spawnIn, next) : Math.max(s.spawnIn, next);
+      s.building = building;
+    }
+    s.spawnIn -= ms;
+    if (s.spawnIn <= 0) {
+      if (s.balls.length < cfg.maxSnowballs) s.balls.push(this.spawnSnowball(w, h));
+      s.spawnIn = this.nextSpawnDelay(building);
+    }
+
+    // Roll, grow and wander; drop balls that have rolled away off the screen
+    let kept = 0;
+    for (let i = 0; i < s.balls.length; i++) {
+      const b = s.balls[i];
+      b.roam -= ms;
+      if (b.roam > 0) {
+        b.turn = Math.min(Math.max(b.turn + (Math.random() - 0.5) * b.wobble * step, -0.008), 0.008);
+        // On a whole screen, random paths rarely cross, so nearby things pull
+        // a roaming ball in: a two-ball snowman (to become its head) first,
+        // otherwise another ball, while there is room for another snowman
+        b.cooldown -= ms;
+        if (b.cooldown <= 0) {
+          let pulled = false;
+          let tx = 0;
+          let ty = 0;
+          const waiting = this.nearestWaitingSnowman(b, s.figures, OVERLAY_HEAD_PULL_PX);
+          if (waiting) {
+            pulled = true;
+            tx = waiting.x;
+            ty = waiting.y - waiting.tiers[0].r;
+          } else if (s.figures.length < cfg.maxSnowmen) {
+            const mate = this.nearestRoamingBall(b, s.balls, OVERLAY_BALL_PULL_PX);
+            if (mate) {
+              pulled = true;
+              tx = mate.x;
+              ty = mate.y;
+            }
+          }
+          if (pulled) {
+            b.heading = this.steerToward(b.heading, Math.atan2(ty - b.y, tx - b.x), 0.03 * step);
+            b.turn = 0;
+          }
+        }
+        // Steer back in from the edges while roaming
+        const m = Math.max(60, b.r * 3);
+        if (b.x < m || b.x > w - m || b.y < m || b.y > h - m) {
+          b.heading = this.steerToward(b.heading, Math.atan2(h / 2 - b.y, w / 2 - b.x), 0.04 * step);
+        }
+      } else {
+        // Done roaming: straighten out and roll away
+        b.turn *= Math.pow(0.95, step);
+      }
+      b.heading += b.turn * step;
+      const dist = b.speed * step;
+      b.x += Math.cos(b.heading) * dist;
+      b.y += Math.sin(b.heading) * dist;
+      b.r = Math.min(b.maxR, b.r + dist * b.growth);
+      b.angle += (dist / b.r) * (Math.cos(b.heading) >= 0 ? 1 : -1);
+      if (b.roam <= 0 && (b.x < -b.r || b.x > w + b.r || b.y < -b.r || b.y > h + b.r)) continue;
+      s.balls[kept++] = b;
+    }
+    s.balls.length = kept;
+
+    // Two balls meet: build a snowman where it fits, or bounce apart when
+    // there are already enough snowmen
+    for (let i = 0; i < s.balls.length; i++) {
+      for (let j = i + 1; j < s.balls.length; j++) {
+        const a = s.balls[i];
+        const b = s.balls[j];
+        if (!this.snowballsTouch(a.x, a.y, a.r, b.x, b.y, b.r)) continue;
+        const base = a.r >= b.r ? a : b;
+        if (s.figures.length < cfg.maxSnowmen && this.roomForSnowman(base, w, h)) {
+          s.figures.push(this.buildSnowman(a, b));
+          s.balls.splice(j, 1);
+          s.balls.splice(i, 1);
+          i--;
+          break;
+        }
+        a.heading = Math.atan2(a.y - b.y, a.x - b.x);
+        b.heading = a.heading + Math.PI;
+        a.turn = 0;
+        b.turn = 0;
+        a.cooldown = OVERLAY_BOUNCE_COOLDOWN_MS;
+        b.cooldown = OVERLAY_BOUNCE_COOLDOWN_MS;
+      }
+    }
+
+    // A ball meets a snowman: a two-ball snowman takes it as its head; any
+    // other snowman bounces it away. Melting snowmen let balls roll past.
+    for (let i = 0; i < s.balls.length; i++) {
+      const b = s.balls[i];
+      for (let k = 0; k < s.figures.length; k++) {
+        const f = s.figures[k];
+        if (f.state === "melting") continue;
+        const hit = this.snowmanTouch(f, b);
+        if (!hit) continue;
+        if (f.state === "waiting") {
+          this.addSnowmanHead(f, b);
+          s.balls.splice(i, 1);
+          i--;
+        } else {
+          b.heading = Math.atan2(b.y - hit.y, b.x - hit.x);
+          b.turn = 0;
+          b.cooldown = OVERLAY_BOUNCE_COOLDOWN_MS;
+        }
+        break;
+      }
+    }
+
+    kept = 0;
+    for (let k = 0; k < s.figures.length; k++) {
+      const f = s.figures[k];
+      if (this.updateSnowman(f, step, ms, w, h)) s.figures[kept++] = f;
+    }
+    s.figures.length = kept;
+
+    // Living snowmen turn away from each other instead of walking through
+    for (let k = 0; k < s.figures.length; k++) {
+      const f = s.figures[k];
+      if (f.state !== "alive") continue;
+      for (let n = 0; n < s.figures.length; n++) {
+        const o = s.figures[n];
+        if (o === f) continue;
+        const near = (f.tiers[0].r + o.tiers[0].r) * 1.6;
+        if (Math.abs(f.x - o.x) < near && Math.abs(f.y - o.y) < near * 0.6) {
+          f.heading = this.steerToward(f.heading, Math.atan2(f.y - o.y, f.x - o.x), 0.1 * step);
+        }
+      }
+    }
+  },
+
+  // Returns false once the snowman has melted away
+  updateSnowman: function (f, step, ms, w, h) {
+    const cfg = this.config.snowmen;
+    f.time += step;
+
+    // A two-ball snowman glows faintly, as if calling for its head; the glow
+    // fades in while it waits and out once the head is on its way
+    const glowStep = step / OVERLAY_GLOW_FADE_FRAMES;
+    f.glow = f.state === "waiting" ? Math.min(1, f.glow + glowStep) : Math.max(0, f.glow - glowStep);
+
+    if (f.state === "stacking") {
+      f.hop.t += step / OVERLAY_STACK_FRAMES;
+      if (f.hop.t >= 1) {
+        f.hop = null;
+        if (f.tiers.length < 3) {
+          f.state = "waiting";
+          f.timer = cfg.waitTime;
+        } else {
+          // Complete: it comes to life, and very rarely it is crowned king
+          f.state = "alive";
+          if (Math.random() < cfg.kingChance) {
+            this.crownSnowman(f);
+          } else {
+            f.timer = this.randomRange(cfg.aliveMin, cfg.aliveMax);
+          }
+          f.appear = 0;
+          f.hopPhase = 0;
+          f.restPhase = 0;
+          f.mood = "wave";
+          f.moodIn = this.randomRange(1200, 2500);
+          f.blink = 0;
+          f.blinkIn = this.randomRange(1000, 3000);
+        }
+      }
+    } else if (f.state === "waiting") {
+      f.timer -= ms;
+      if (f.timer <= 0) this.startMelting(f);
+    } else if (f.state === "alive") {
+      f.timer -= ms;
+      f.appear = Math.min(1, f.appear + step / OVERLAY_APPEAR_FRAMES);
+
+      f.blinkIn -= ms;
+      if (f.blinkIn <= 0) {
+        f.blink = 150;
+        f.blinkIn = this.randomRange(2000, 5000);
+      }
+      if (f.blink > 0) f.blink -= ms;
+
+      // A new king's crown drops on and he grows to full size
+      if (f.king) {
+        f.reign += step;
+        f.crown = Math.min(1, f.crown + step / OVERLAY_CORONATION_FRAMES);
+        const grow = 1 + (OVERLAY_KING_SCALE - 1) * (1 - Math.pow(1 - f.crown, 3));
+        for (let i = 0; i < f.tiers.length; i++) f.tiers[i].r = f.kingRadii[i] * grow;
+      }
+
+      // Switch between waving on the spot and hopping about; a king waves
+      // more and hops less
+      f.moodIn -= ms;
+      if (f.moodIn <= 0) {
+        f.mood = f.mood === "hop" ? "wave" : "hop";
+        if (f.king) {
+          f.moodIn = f.mood === "hop" ? this.randomRange(2000, 4000) : this.randomRange(3000, 6000);
+        } else {
+          f.moodIn = f.mood === "hop" ? this.randomRange(3000, 6000) : this.randomRange(1500, 3000);
+        }
+        // Finish the current hop before standing still
+        if (f.mood === "wave") f.restPhase = Math.ceil(f.hopPhase / Math.PI) * Math.PI;
+      }
+      if (f.mood === "hop") {
+        f.hopPhase += 0.11 * step;
+      } else if (f.hopPhase < f.restPhase) {
+        f.hopPhase = Math.min(f.restPhase, f.hopPhase + 0.11 * step);
+      }
+      const baseR = f.tiers[0].r;
+      f.lift = Math.abs(Math.sin(f.hopPhase)) * Math.min(14, baseR * 0.4);
+
+      // Wander while in the air: the heading drifts at random and is steered
+      // back from the edges, keeping the whole snowman on screen
+      if (f.lift > 1) {
+        f.turn = Math.min(Math.max(f.turn + (Math.random() - 0.5) * 0.01 * step, -0.02), 0.02);
+        f.heading += f.turn * step;
+        const m = 20;
+        if (f.x < baseR + m || f.x > w - baseR - m || f.y - baseR * 4.8 < m || f.y > h - m) {
+          f.heading = this.steerToward(f.heading, Math.atan2(h * 0.6 - f.y, w / 2 - f.x), 0.06 * step);
+        }
+        const pace = f.king ? 0.5 : 0.7;
+        f.x += Math.cos(f.heading) * pace * step;
+        f.y += Math.sin(f.heading) * pace * step;
+        const c = Math.cos(f.heading);
+        if (Math.abs(c) > 0.2) f.facing = c > 0 ? 1 : -1;
+      }
+
+      if (f.timer <= 0) this.startMelting(f);
+    } else if (f.state === "melting") {
+      f.timer -= ms;
+      if (f.timer <= 0) return false;
+    }
+    return true;
+  },
+
+  // A shaded snowball and a separate layer of speckles; the speckles rotate
+  // with a rolling ball while the light stays fixed
+  getSnowballSprites: function () {
+    if (this.snowballSprites) return this.snowballSprites;
+    const R = OVERLAY_SNOWBALL_R;
+    const size = R * 2 + 4;
+    const half = size / 2;
+
+    const ball = document.createElement("canvas");
+    ball.width = size;
+    ball.height = size;
+    const bctx = ball.getContext("2d");
+    const g = bctx.createRadialGradient(half - R * 0.35, half - R * 0.4, R * 0.1, half, half, R);
+    g.addColorStop(0, "#FFFFFF");
+    g.addColorStop(0.55, "#EEF3FA");
+    g.addColorStop(1, "#B9C7DA");
+    bctx.fillStyle = g;
+    bctx.beginPath();
+    bctx.arc(half, half, R, 0, OVERLAY_TAU);
+    bctx.fill();
+
+    const speckles = document.createElement("canvas");
+    speckles.width = size;
+    speckles.height = size;
+    const sctx = speckles.getContext("2d");
+    sctx.fillStyle = "rgba(150, 170, 205, 0.22)";
+    const spots = [[0.35, -0.2, 0.07], [-0.4, 0.3, 0.055], [0.1, 0.5, 0.05], [-0.15, -0.45, 0.04], [0.5, 0.3, 0.05], [-0.55, -0.1, 0.04], [0.05, 0.05, 0.035]];
+    for (let i = 0; i < spots.length; i++) {
+      sctx.beginPath();
+      sctx.arc(half + spots[i][0] * R, half + spots[i][1] * R, spots[i][2] * R, 0, OVERLAY_TAU);
+      sctx.fill();
+    }
+
+    // Soft icy halo for the two-ball snowman's "calling" glow
+    const glow = document.createElement("canvas");
+    glow.width = size;
+    glow.height = size;
+    const gctx = glow.getContext("2d");
+    const gg = gctx.createRadialGradient(half, half, 0, half, half, half);
+    gg.addColorStop(0, "rgba(205, 232, 255, 1)");
+    gg.addColorStop(0.45, "rgba(170, 215, 255, 0.45)");
+    gg.addColorStop(1, "rgba(170, 215, 255, 0)");
+    gctx.fillStyle = gg;
+    gctx.fillRect(0, 0, size, size);
+
+    this.snowballSprites = { ball: ball, speckles: speckles, glow: glow, half: half };
+    return this.snowballSprites;
+  },
+
+  // Lower on the screen is nearer, so things are drawn from the top down
+  compareSnowDepth: function (a, b) {
+    return (a.tiers ? a.y : a.y + a.r) - (b.tiers ? b.y : b.y + b.r);
+  },
+
+  renderSnowmen: function (ctx) {
+    const s = this.snowmen;
+    if (!s || typeof document === "undefined") return;
+    const sp = this.getSnowballSprites();
+    const scale = this.renderScale || 1;
+
+    const items = s.drawList;
+    items.length = 0;
+    for (let i = 0; i < s.balls.length; i++) items.push(s.balls[i]);
+    for (let i = 0; i < s.figures.length; i++) items.push(s.figures[i]);
+    items.sort(this.compareSnowDepth);
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.tiers) {
+        this.drawSnowman(ctx, item, scale, sp);
+        continue;
+      }
+      const k = (item.r / OVERLAY_SNOWBALL_R) * scale;
+      const x = item.x * scale;
+      const y = item.y * scale;
+      ctx.globalAlpha = 1;
+      ctx.setTransform(k, 0, 0, k, x, y);
+      ctx.drawImage(sp.ball, -sp.half, -sp.half);
+      const cos = Math.cos(item.angle) * k;
+      const sin = Math.sin(item.angle) * k;
+      ctx.setTransform(cos, sin, -sin, cos, x, y);
+      ctx.drawImage(sp.speckles, -sp.half, -sp.half);
+    }
+    items.length = 0;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+  },
+
+  // Draws in coordinates relative to the snowman's feet
+  drawSnowman: function (ctx, f, scale, sp) {
+    let sx = 1;
+    let sy = 1;
+    let alpha = 1;
+    if (f.state === "melting") {
+      // Slump and spread out while fading away
+      const m = 1 - Math.max(0, f.timer) / OVERLAY_MELT_MS;
+      sx = 1 + 0.3 * m;
+      sy = 1 - 0.8 * m;
+      alpha = 1 - m * m;
+    }
+    ctx.setTransform(scale * sx, 0, 0, scale * sy, f.x * scale, f.y * scale);
+    ctx.globalAlpha = alpha;
+
+    const ys = this.snowmanTierOffsets(f.tiers);
+    const pos = [];
+    for (let i = 0; i < f.tiers.length; i++) {
+      let x = 0;
+      let y = ys[i] - f.lift;
+      let r = f.tiers[i].r;
+      if (f.hop && f.hop.tier === i) {
+        // Hop along an arc from where the ball was rolling
+        const t = Math.min(1, f.hop.t);
+        const fromX = f.hop.fromX - f.x;
+        const fromY = f.hop.fromY - f.y;
+        x = fromX * (1 - t);
+        r = f.hop.fromR + (r - f.hop.fromR) * t;
+        y = fromY + (ys[i] - fromY) * t - Math.sin(Math.PI * t) * (r * 1.5 + 30);
+      }
+      pos.push({ x: x, y: y, r: r });
+    }
+
+    if (f.glow > 0) this.drawSnowmanGlow(ctx, f, ys, sp, alpha);
+
+    const details = pos.length === 3 && !f.hop;
+    const detailAlpha = alpha * (f.appear == null ? 1 : f.appear);
+    // A king's cape hangs behind him
+    if (details && f.king) {
+      ctx.globalAlpha = detailAlpha;
+      this.drawKingCape(ctx, f, pos[0], pos[1]);
+      ctx.globalAlpha = alpha;
+    }
+    for (let i = 0; i < pos.length; i++) {
+      const p = pos[i];
+      const q = p.r / OVERLAY_SNOWBALL_R;
+      const size = sp.half * 2 * q;
+      ctx.drawImage(sp.ball, p.x - sp.half * q, p.y - sp.half * q, size, size);
+      ctx.drawImage(sp.speckles, p.x - sp.half * q, p.y - sp.half * q, size, size);
+      // Arms go on right after the middle ball, so they stick out from it
+      if (i === 1 && details) {
+        ctx.globalAlpha = detailAlpha;
+        this.drawSnowmanArms(ctx, f, p);
+        ctx.globalAlpha = alpha;
+      }
+    }
+
+    if (details) {
+      ctx.globalAlpha = detailAlpha;
+      this.drawSnowmanDetails(ctx, f, pos[1], pos[2]);
+    }
+    ctx.globalAlpha = 1;
+  },
+
+  // A slowly pulsing halo behind the bottom two balls, and a faint ring that
+  // ripples out from it every couple of seconds
+  drawSnowmanGlow: function (ctx, f, ys, sp, alpha) {
+    const cy = (ys[0] + ys[1]) / 2 - f.lift;
+    const radius = ys[0] - ys[1] + f.tiers[0].r * 1.6;
+    const pulse = 0.5 + 0.5 * Math.sin(f.time * 0.07);
+    ctx.globalAlpha = alpha * f.glow * (0.22 + 0.18 * pulse);
+    ctx.drawImage(sp.glow, -radius, cy - radius, radius * 2, radius * 2);
+
+    const q = (f.time % OVERLAY_GLOW_RING_FRAMES) / OVERLAY_GLOW_RING_FRAMES;
+    ctx.globalAlpha = alpha * f.glow * 0.35 * (1 - q) * (1 - q);
+    ctx.strokeStyle = "rgb(205, 232, 255)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, cy, radius * (0.55 + 0.9 * q), 0, OVERLAY_TAU);
+    ctx.stroke();
+    ctx.globalAlpha = alpha;
+  },
+
+  drawSnowmanArms: function (ctx, f, mid) {
+    const len = mid.r * 1.15;
+    const waveArm = f.facing;
+    ctx.strokeStyle = "#A0703C";
+    ctx.lineWidth = Math.max(2, mid.r * 0.08);
+    ctx.lineCap = "round";
+    for (let side = -1; side <= 1; side += 2) {
+      // Angle above horizontal: the arm on the facing side waves, the other
+      // rests; when hopping, both flap with each hop
+      let a = 0.35;
+      if (f.state === "alive") {
+        if (f.mood === "hop") {
+          a = 0.35 + (f.lift / Math.max(1, Math.min(14, f.tiers[0].r * 0.4))) * 0.7;
+        } else if (side === waveArm) {
+          a = 1.1 + Math.sin(f.time * 0.25) * 0.4;
+        }
+      } else if (f.state === "melting") {
+        a = -0.6; // drooping
+      }
+      const rx = mid.x + side * mid.r * 0.8;
+      const ry = mid.y - mid.r * 0.15;
+      const ex = rx + side * Math.cos(a) * len;
+      const ey = ry - Math.sin(a) * len;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(ex, ey);
+      // Two twig fingers at the end
+      const fl = len * 0.25;
+      for (let t = -1; t <= 1; t += 2) {
+        const fa = a + t * 0.6;
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + side * Math.cos(fa) * fl, ey - Math.sin(fa) * fl);
+      }
+      ctx.stroke();
+      // A king holds a gold scepter in the hand he isn't waving
+      if (f.king && side !== waveArm) {
+        this.drawKingScepter(ctx, ex, ey, len, mid.r);
+        ctx.strokeStyle = "#A0703C";
+        ctx.lineWidth = Math.max(2, mid.r * 0.08);
+      }
+    }
+  },
+
+  drawKingScepter: function (ctx, x, y, len, r) {
+    ctx.strokeStyle = "#FFD23F";
+    ctx.lineWidth = Math.max(2, r * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(x, y + len * 0.25);
+    ctx.lineTo(x, y - len * 0.85);
+    ctx.stroke();
+    const orb = Math.max(2.5, r * 0.15);
+    ctx.fillStyle = "#FFD23F";
+    ctx.beginPath();
+    ctx.arc(x, y - len * 0.85 - orb, orb, 0, OVERLAY_TAU);
+    ctx.fill();
+    ctx.fillStyle = "#FFF4C2";
+    ctx.beginPath();
+    ctx.arc(x - orb * 0.3, y - len * 0.85 - orb * 1.3, orb * 0.35, 0, OVERLAY_TAU);
+    ctx.fill();
+  },
+
+  // Crimson, flaring out behind the body, with a gold hem that sways while
+  // he is alive
+  drawKingCape: function (ctx, f, base, mid) {
+    const neckY = mid.y - mid.r * 0.8;
+    const hemY = base.y + base.r * 0.8;
+    const sway = f.state === "alive" ? Math.sin(f.time * 0.05) * base.r * 0.1 : 0;
+    const top = mid.r * 0.55;
+    const hem = base.r * 1.3;
+    const midY = (neckY + hemY) / 2;
+    ctx.fillStyle = OVERLAY_KING_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(-top, neckY);
+    ctx.lineTo(top, neckY);
+    ctx.quadraticCurveTo(hem * 0.9 + sway * 0.5, midY, hem + sway, hemY);
+    ctx.quadraticCurveTo(sway, hemY + base.r * 0.2, -hem + sway, hemY);
+    ctx.quadraticCurveTo(-hem * 0.9 + sway * 0.5, midY, -top, neckY);
+    ctx.fill();
+    ctx.strokeStyle = "#FFD23F";
+    ctx.lineWidth = Math.max(2, base.r * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(hem + sway, hemY);
+    ctx.quadraticCurveTo(sway, hemY + base.r * 0.2, -hem + sway, hemY);
+    ctx.stroke();
+  },
+
+  easeOutBounce: function (t) {
+    const n = 7.5625;
+    const d = 2.75;
+    if (t < 1 / d) return n * t * t;
+    if (t < 2 / d) return n * (t -= 1.5 / d) * t + 0.75;
+    if (t < 2.5 / d) return n * (t -= 2.25 / d) * t + 0.9375;
+    return n * (t -= 2.625 / d) * t + 0.984375;
+  },
+
+  // A gold crown that drops onto his head and bounces into place at the
+  // coronation, with red and blue jewels
+  drawKingCrown: function (ctx, f, head) {
+    const hr = head.r;
+    const drop = (1 - this.easeOutBounce(f.crown)) * hr * 4;
+    const bandY = head.y - hr * 0.72 - drop;
+    const w = hr * 0.68;
+    const bandH = hr * 0.24;
+    const tipH = hr * 0.5;
+    const x = head.x;
+    ctx.fillStyle = "#FFD23F";
+    ctx.strokeStyle = "#E0A100";
+    ctx.lineWidth = Math.max(1, hr * 0.05);
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(x - w, bandY + bandH);
+    ctx.lineTo(x - w, bandY - tipH);
+    ctx.lineTo(x - w * 0.5, bandY - tipH * 0.35);
+    ctx.lineTo(x, bandY - tipH * 1.15);
+    ctx.lineTo(x + w * 0.5, bandY - tipH * 0.35);
+    ctx.lineTo(x + w, bandY - tipH);
+    ctx.lineTo(x + w, bandY + bandH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#FFF4C2";
+    const tips = [[-w, -tipH], [0, -tipH * 1.15], [w, -tipH]];
+    for (let i = 0; i < tips.length; i++) {
+      ctx.beginPath();
+      ctx.arc(x + tips[i][0], bandY + tips[i][1], Math.max(1.5, hr * 0.08), 0, OVERLAY_TAU);
+      ctx.fill();
+    }
+    const jewelR = Math.max(1.5, hr * 0.08);
+    ctx.fillStyle = "#E63946";
+    ctx.beginPath();
+    ctx.arc(x, bandY + bandH * 0.5, jewelR, 0, OVERLAY_TAU);
+    ctx.fill();
+    ctx.fillStyle = "#3A86FF";
+    for (let side = -1; side <= 1; side += 2) {
+      ctx.beginPath();
+      ctx.arc(x + side * w * 0.55, bandY + bandH * 0.5, jewelR * 0.8, 0, OVERLAY_TAU);
+      ctx.fill();
+    }
+  },
+
+  // Gold sparkles circling his crown, twinkling in turn; a burst of bigger
+  // ones right after the crown lands
+  drawKingSparkles: function (ctx, f, head) {
+    const hr = head.r;
+    const baseAlpha = ctx.globalAlpha;
+    const sinceLanded = f.reign - OVERLAY_CORONATION_FRAMES;
+    const burst = f.crown >= 1 ? Math.max(0, 1 - sinceLanded / 90) : 0;
+    ctx.fillStyle = "#FFF4C2";
+    for (let k = 0; k < 5; k++) {
+      const twinkle = Math.max(0, Math.sin(f.time * 0.09 + k * 1.9));
+      const a = Math.min(1, twinkle * twinkle * 0.85 + burst * 0.7);
+      if (a <= 0.02) continue;
+      const angle = f.time * 0.012 + (k * OVERLAY_TAU) / 5;
+      const rad = hr * (1.5 + burst * 1.2);
+      const sx = head.x + Math.cos(angle) * rad;
+      const sy = head.y - hr * 0.9 + Math.sin(angle) * rad * 0.6;
+      const size = hr * (0.16 + burst * 0.14) * (0.6 + 0.4 * a);
+      ctx.globalAlpha = baseAlpha * a;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - size);
+      ctx.lineTo(sx + size * 0.22, sy - size * 0.22);
+      ctx.lineTo(sx + size, sy);
+      ctx.lineTo(sx + size * 0.22, sy + size * 0.22);
+      ctx.lineTo(sx, sy + size);
+      ctx.lineTo(sx - size * 0.22, sy + size * 0.22);
+      ctx.lineTo(sx - size, sy);
+      ctx.lineTo(sx - size * 0.22, sy - size * 0.22);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = baseAlpha;
+  },
+
+  // Buttons, scarf, face and hat. Nothing is black, since black is invisible
+  // on a mirror; the coal is dark grey on the white snow.
+  drawSnowmanDetails: function (ctx, f, mid, head) {
+    const face = f.facing;
+    const hr = head.r;
+    const coal = "#2E2E33";
+
+    // Buttons
+    ctx.fillStyle = coal;
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.arc(mid.x + face * mid.r * 0.12, mid.y + i * mid.r * 0.38, Math.max(1.5, mid.r * 0.08), 0, OVERLAY_TAU);
+      ctx.fill();
+    }
+
+    // Scarf around the neck, with a tail that flutters while it is alive
+    ctx.fillStyle = f.color;
+    const neckY = head.y + hr * 0.85;
+    ctx.beginPath();
+    ctx.ellipse(head.x, neckY, hr * 1.02, hr * 0.22, 0, 0, OVERLAY_TAU);
+    ctx.fill();
+    const tailX = head.x - face * hr * 0.55;
+    const flutter = f.state === "alive" ? Math.sin(f.time * 0.2) * hr * 0.12 : 0;
+    ctx.beginPath();
+    ctx.moveTo(tailX - hr * 0.14, neckY);
+    ctx.lineTo(tailX + hr * 0.14, neckY);
+    ctx.lineTo(tailX + hr * 0.12 - face * flutter, neckY + hr * 0.9);
+    ctx.lineTo(tailX - hr * 0.16 - face * flutter, neckY + hr * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    // Eyes (closed while blinking)
+    const ex = head.x + face * hr * 0.12;
+    const ey = head.y - hr * 0.2;
+    ctx.fillStyle = coal;
+    ctx.strokeStyle = coal;
+    for (let side = -1; side <= 1; side += 2) {
+      const x = ex + side * hr * 0.32;
+      if (f.blink > 0) {
+        ctx.lineWidth = Math.max(1.5, hr * 0.06);
+        ctx.beginPath();
+        ctx.moveTo(x - hr * 0.1, ey);
+        ctx.lineTo(x + hr * 0.1, ey);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, ey, Math.max(1.5, hr * 0.1), 0, OVERLAY_TAU);
+        ctx.fill();
+      }
+    }
+
+    // Smile of coal dots
+    for (let i = 0; i < 5; i++) {
+      const a = Math.PI * (0.25 + i * 0.125);
+      ctx.beginPath();
+      ctx.arc(ex + Math.cos(a) * hr * 0.45, head.y + hr * 0.02 + Math.sin(a) * hr * 0.45, Math.max(1, hr * 0.055), 0, OVERLAY_TAU);
+      ctx.fill();
+    }
+
+    // Carrot nose, pointing the way it faces
+    ctx.fillStyle = "#FF8A1F";
+    ctx.beginPath();
+    ctx.moveTo(ex, head.y - hr * 0.06);
+    ctx.lineTo(ex + face * hr * 0.85, head.y + hr * 0.06);
+    ctx.lineTo(ex, head.y + hr * 0.14);
+    ctx.closePath();
+    ctx.fill();
+
+    if (f.king) {
+      this.drawKingCrown(ctx, f, head);
+      if (f.state === "alive") this.drawKingSparkles(ctx, f, head);
+      return;
+    }
+
+    // Knit hat in the scarf color, with a folded brim and a white pompom
+    const hatY = head.y - hr * 0.55;
+    ctx.fillStyle = f.color;
+    ctx.beginPath();
+    ctx.ellipse(head.x, hatY, hr * 0.82, hr * 0.72, 0, Math.PI, OVERLAY_TAU);
+    ctx.fill();
+    ctx.fillRect(head.x - hr * 0.9, hatY - hr * 0.05, hr * 1.8, hr * 0.25);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.arc(head.x, hatY - hr * 0.78, hr * 0.2, 0, OVERLAY_TAU);
+    ctx.fill();
   },
 
   // --- FIREWORKS ---
@@ -1222,6 +2151,9 @@ Module.register("MMM-OverlayEffects", {
         ));
       }
       this.sortByAlpha(this.secondaryParticles);
+    }
+    if (cfg.showSnowmen && this.config.snowmen) {
+      this.initSnowmen();
     }
   },
 
@@ -1491,6 +2423,11 @@ Module.register("MMM-OverlayEffects", {
         this.renderEmojiLayer(ctx, this.secondaryParticles, w, h, step, wind);
       }
       this.renderLights(ctx, step);
+      // In front of the lights, so twinkling bulbs don't shine through them
+      if (this.snowmen) {
+        this.updateSnowmen(step, w, h);
+        this.renderSnowmen(ctx);
+      }
     } else if (this.currentEffect === "fireworks") {
       this.scheduleLaunches(step * OVERLAY_FRAME_MS);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -1504,6 +2441,11 @@ Module.register("MMM-OverlayEffects", {
       }
       // Under the emojis so Santas fall in front of the lights
       this.renderLights(ctx, step);
+      // Snowmen (Santas days) go between the lights and the falling Santas
+      if (this.snowmen) {
+        this.updateSnowmen(step, w, h);
+        this.renderSnowmen(ctx);
+      }
       this.renderEmojiLayer(ctx, this.particles, w, h, step, 0);
     }
 

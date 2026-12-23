@@ -106,12 +106,19 @@ Module.register("MMM-OverlayEffects", {
       emojiSizeMin: 14, // min font size in px for emojis/symbols
       emojiSizeMax: 28, // max font size in px for emojis/symbols
       emojiColor: "#FFFFFF", // fill color for monochrome text symbols (e.g. "❅", "❆", "*")
-      images: [], // optional image files (SVG, PNG, ...), relative to the module folder (e.g. ["custom/flake.svg"])
-      imageCount: 25, // number of image flakes when images is non-empty
-      imageSizeMin: 20, // min size in px of an image's longest side
-      imageSizeMax: 44, // max size in px of an image's longest side
-      imageRotation: "spin", // "spin" (turns all the way round), "sway" (tilts gently, stays upright) or "none"
       showSnowmen: false // snowballs that roam the screen, grow and build snowmen that come to life
+    },
+
+    // --- Custom Images: your own files falling along with the effects listed in effects ---
+    customImages: {
+      files: [], // image files (SVG, PNG, ...), relative to the module folder (e.g. ["custom/flake.svg"])
+      effects: ["snow", "santas"], // also "fireworks", "hearts", "confetti", "clovers", "turkeys"
+      count: 25,
+      speedMin: 0.8,
+      speedMax: 2.2,
+      sizeMin: 20, // px, longest side of the image
+      sizeMax: 44,
+      rotation: "spin" // "spin" (turns all the way round), "sway" (tilts gently, stays upright) or "none"
     },
 
     // --- December: Snowmen (shown with snow or Santas when their showSnowmen is true) ---
@@ -265,6 +272,7 @@ Module.register("MMM-OverlayEffects", {
     this.crawlTimer = null;
     this.particles = [];
     this.secondaryParticles = [];
+    this.imageParticles = [];
     this.rockets = [];
     this.sparks = [];
     this.sparkPool = [];
@@ -909,6 +917,7 @@ Module.register("MMM-OverlayEffects", {
     this.lights = null;
     this.particles = [];
     this.secondaryParticles = [];
+    this.imageParticles = [];
     this.rockets = [];
     this.sparks = [];
     this.sparkPool = [];
@@ -935,6 +944,9 @@ Module.register("MMM-OverlayEffects", {
       this.initEmojis(w, h, this.config[this.currentEffect]);
     } else if (this.currentEffect === "santas") {
       this.initSantas(w, h);
+    }
+    if (this.showsCustomImages(this.currentEffect)) {
+      this.initCustomImages(w, h);
     }
     if (this.lightsCanvas) {
       this.initLights();
@@ -1074,6 +1086,50 @@ Module.register("MMM-OverlayEffects", {
   },
 
   // --- CUSTOM IMAGES ---
+  showsCustomImages: function (effect) {
+    const cfg = this.config.customImages;
+    return !!cfg && Array.isArray(cfg.effects) && cfg.effects.indexOf(effect) !== -1;
+  },
+
+  // The images are a layer of their own, added once the files have loaded. They
+  // move and wrap like the emojis.
+  initCustomImages: function (w, h) {
+    const cfg = this.config.customImages;
+    const layer = [];
+    this.imageParticles = layer;
+    const files = this.normalizeEmojis(cfg.files);
+    const count = Math.max(0, Math.round((cfg.count || 0) * this.intensityScale));
+    if (files.length === 0 || count === 0) return;
+
+    const rotation = cfg.rotation;
+    if (["spin", "sway", "none"].indexOf(rotation) === -1) {
+      Log.warn(this.name + ': Unknown customImages.rotation "' + rotation + '", using "spin". Valid: spin, sway, none');
+    }
+
+    const self = this;
+    this.loadImages(files, function (images) {
+      // The effect was stopped or restarted while the images were loading
+      if (self.imageParticles !== layer || images.length === 0) return;
+      const imageCfg = {
+        loadedImages: images,
+        speedMin: cfg.speedMin,
+        speedMax: cfg.speedMax,
+        sizeMin: cfg.sizeMin,
+        sizeMax: cfg.sizeMax
+      };
+      for (let i = 0; i < count; i++) {
+        const p = self.createEmojiParticle(w, h, imageCfg, true);
+        if (rotation === "sway" || rotation === "none") {
+          p.rotation = 0;
+          p.rotSpeed = 0;
+          // Largest tilt in radians (about 6 to 11 degrees)
+          if (rotation === "sway") p.tilt = self.randomRange(0.1, 0.2);
+        }
+        layer.push(p);
+      }
+    });
+  },
+
   // Paths are relative to the module folder; full URLs and absolute paths are kept
   resolveImageUrl: function (src) {
     return /^([a-z][a-z\d+.-]*:|\/)/i.test(src) ? src : this.file(src);
@@ -1214,52 +1270,12 @@ Module.register("MMM-OverlayEffects", {
         this.secondaryParticles.push(this.createEmojiParticle(w, h, emojiCfg, true));
       }
     }
-    this.initSnowImages(w, h);
 
     // Optional snowballs that build snowmen along the bottom of the screen
     this.snowmen = null;
     if (cfg.showSnowmen && this.config.snowmen) {
       this.initSnowmen();
     }
-  },
-
-  // Optional image files falling with the snow. They join the emoji layer once
-  // loaded, so they move and wrap the same way.
-  initSnowImages: function (w, h) {
-    const cfg = this.config.snow;
-    const sources = this.normalizeEmojis(cfg.images);
-    const count = Math.max(0, Math.round((cfg.imageCount != null ? cfg.imageCount : 25) * this.intensityScale));
-    if (sources.length === 0 || count === 0) return;
-
-    const rotation = cfg.imageRotation;
-    if (["spin", "sway", "none"].indexOf(rotation) === -1) {
-      Log.warn(this.name + ': Unknown snow.imageRotation "' + rotation + '", using "spin". Valid: spin, sway, none');
-    }
-
-    const self = this;
-    const layer = this.secondaryParticles;
-    this.loadImages(sources, function (images) {
-      // The effect was stopped or restarted while the images were loading
-      if (self.secondaryParticles !== layer || images.length === 0) return;
-      const imageCfg = {
-        loadedImages: images,
-        direction: "down",
-        speedMin: cfg.speedMin,
-        speedMax: cfg.speedMax,
-        sizeMin: cfg.imageSizeMin != null ? cfg.imageSizeMin : 20,
-        sizeMax: cfg.imageSizeMax != null ? cfg.imageSizeMax : 44
-      };
-      for (let i = 0; i < count; i++) {
-        const p = self.createEmojiParticle(w, h, imageCfg, true);
-        if (rotation === "sway" || rotation === "none") {
-          p.rotation = 0;
-          p.rotSpeed = 0;
-          // Largest tilt in radians (about 6 to 11 degrees)
-          if (rotation === "sway") p.tilt = self.randomRange(0.1, 0.2);
-        }
-        layer.push(p);
-      }
-    });
   },
 
   // --- SNOWMEN ---
@@ -2539,6 +2555,11 @@ Module.register("MMM-OverlayEffects", {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+    // Custom images go behind the effect itself
+    if (this.imageParticles.length > 0) {
+      this.renderEmojiLayer(ctx, this.imageParticles, w, h, step, this.currentEffect === "snow" ? this.config.snow.wind : 0);
+    }
 
     if (this.currentEffect === "snow") {
       const wind = this.config.snow.wind || 0;

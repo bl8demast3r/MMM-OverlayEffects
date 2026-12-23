@@ -149,12 +149,19 @@ config: {
     emojiSizeMin: 14,                    // min font size (px) for emoji/symbol flakes
     emojiSizeMax: 28,                    // max font size (px) for emoji/symbol flakes
     emojiColor: "#FFFFFF",               // color for monochrome text symbols (e.g. "❅", "❆", "*")
-    images: [],                          // optional image files, e.g. ["custom/flake.svg"] (see below)
-    imageCount: 25,                      // number of image flakes when images is non-empty
-    imageSizeMin: 20,                    // min size (px) of an image's longest side
-    imageSizeMax: 44,                    // max size (px) of an image's longest side
-    imageRotation: "spin",               // "spin", "sway" (tilts gently, stays upright) or "none"
     showSnowmen: false                   // snowballs that roam the screen and build snowmen (see below)
+  },
+
+  // Custom Images: your own files falling along with other effects (see below)
+  customImages: {
+    files: [],                           // e.g. ["custom/flake.svg", "custom/bauble.png"]
+    effects: ["snow", "santas"],         // also "fireworks", "hearts", "confetti", "clovers", "turkeys"
+    count: 25,
+    speedMin: 0.8,
+    speedMax: 2.2,
+    sizeMin: 20,                         // px, longest side of the image
+    sizeMax: 44,
+    rotation: "spin"                     // "spin", "sway" (tilts gently, stays upright) or "none"
   },
 
   // December: Snowmen (shown with snow or Santas when their showSnowmen is true)
@@ -256,23 +263,23 @@ Speeds are in pixels per 1/60th of a second, so effects move at the same speed o
 
 ### Custom Images (optional)
 
-Let your own images fall with the December snow, such as detailed snowflakes, baubles or a child's drawing. Create a `custom` folder inside the module folder, put your files in it, and list them in `snow.images`:
+Let your own images fall along with the effects, such as detailed snowflakes, baubles, a family logo or a child's drawing. Create a `custom` folder inside the module folder, put your files in it, and list them in `customImages.files`:
 
 ```javascript
-snow: {
-  images: ["custom/flake1.svg", "custom/bauble.png"],
-  imageCount: 25
+customImages: {
+  files: ["custom/flake1.svg", "custom/bauble.png"],
+  count: 25
 }
 ```
 
+- `effects` sets which effects the images fall with. By default that is the December snow and the Christmas Santas. `"fireworks"`, `"hearts"`, `"confetti"`, `"clovers"` and `"turkeys"` work too; `"spiderwebs"` and `"mirrored"` don't.
 - Any format the browser can show works. SVG stays sharp at every size; PNG or WebP with a transparent background also works well. Animated images are drawn as a still.
 - Paths are relative to the module folder. Full URLs work too.
 - Git ignores the `custom` folder, so `git pull` leaves your files alone.
-- Images keep their proportions: `imageSizeMin` and `imageSizeMax` set the length of the longest side.
-- `imageRotation` sets how images turn while they fall: `"spin"` slowly turns them all the way round, `"sway"` tilts them gently from side to side and `"none"` keeps them level. Use `"sway"` or `"none"` for photos, logos and anything else that should stay upright.
+- Images keep their proportions: `sizeMin` and `sizeMax` set the length of the longest side.
+- `rotation` sets how images turn while they fall: `"spin"` slowly turns them all the way round, `"sway"` tilts them gently from side to side and `"none"` keeps them level. Use `"sway"` or `"none"` for photos, logos and anything else that should stay upright.
 - List a file more than once to make it appear more often.
 - An image that can't be loaded is skipped, with a warning in the browser console.
-- Images fall alongside the snowflake dots and any `emojis`. For images only, set `count: 0`.
 
 ### Snowmen (optional)
 
@@ -339,7 +346,7 @@ Control the overlay from other modules, e.g. `MMM-Remote-Control`, voice assista
 
 ## Standalone Preview
 
-Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. On the snow effect, a Symbols field tries out emoji or symbol snowflakes and an Images picker tries out your own image files; on the snow and Santas effects, a Snowmen checkbox turns the snowmen on, and Always king crowns every finished snowman so you can see a king without waiting. No server is needed.
+Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. On the snow effect, a Symbols field tries out emoji or symbol snowflakes; on the snow and Santas effects, an Images picker tries out your own image files, a Snowmen checkbox turns the snowmen on, and Always king crowns every finished snowman so you can see a king without waiting. No server is needed.
 
 ---
 

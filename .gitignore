@@ -7,7 +7,7 @@ Thumbs.db
 *.swp
 *.bak
 
-# Your own images for the snow effect (snow.images)
+# Your own images (customImages.files)
 custom/
 
 # Visual Studio & VS Code workspace

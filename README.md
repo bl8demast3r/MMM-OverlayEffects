@@ -278,6 +278,7 @@ customImages: {
 - Git ignores the `custom` folder, so `git pull` leaves your files alone.
 - Images keep their proportions: `sizeMin` and `sizeMax` set the length of the longest side.
 - `rotation` sets how images turn while they fall: `"spin"` slowly turns them all the way round, `"sway"` tilts them gently from side to side and `"none"` keeps them level. Use `"sway"` or `"none"` for photos, logos and anything else that should stay upright.
+- To try it with ready-made images, use the samples in `demo/images`, e.g. `files: ["demo/images/flake1.svg"]`.
 - List a file more than once to make it appear more often.
 - An image that can't be loaded is skipped, with a warning in the browser console.
 
@@ -347,6 +348,12 @@ Control the overlay from other modules, e.g. `MMM-Remote-Control`, voice assista
 ## Standalone Preview
 
 Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. On the snow effect, a Symbols field tries out emoji or symbol snowflakes; on the snow and Santas effects, an Images picker tries out your own image files, a Snowmen checkbox turns the snowmen on, and Always king crowns every finished snowman so you can see a king without waiting. No server is needed.
+
+### Demo Page
+
+Open `demo/index.html` the same way to try out [custom images](#custom-images-optional). It runs the real module with a button for every effect, some sample images (in `demo/images`) and a picker for your own files, which stay in your browser. You can choose which effect the images fall with, or none, and set their number, size and rotation. The **demo** button shows everything in turn, and H hides the panel.
+
+Settings can also go in the address, for example `demo/index.html?show=baubles&count=40&rotation=sway&with=santas` or `demo/index.html?demo=12`.
 
 ---
 

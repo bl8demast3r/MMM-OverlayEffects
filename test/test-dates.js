@@ -736,4 +736,127 @@ assert(crowned > 60 && crowned < 140, `kingChance sets how often a snowman is cr
 bouncer.renderSnowmen({});
 console.log("  ✓ Snowballs roam and grow up to the cap, stack into snowmen that wander, come to life and melt\n");
 
+// 17. Custom images
+console.log("17. Testing Custom Images");
+// Runs fn with fake Image and document globals. Images load or fail only when
+// a test says so, via the created list.
+function withFakeImages(fn) {
+  const saved = { Image: global.Image, document: global.document, warn: global.Log.warn };
+  const created = [];
+  const warnings = [];
+  const draws = [];
+  global.Image = function () {
+    this.naturalWidth = 200;
+    this.naturalHeight = 100;
+    created.push(this);
+  };
+  global.document = {
+    createElement: function () {
+      return {
+        getContext: function () {
+          return {
+            drawImage: function (img, x, y, w, h) { draws.push({ img, w, h }); }
+          };
+        }
+      };
+    }
+  };
+  global.Log.warn = (msg) => warnings.push(msg);
+  try {
+    fn({ created, warnings, draws });
+  } finally {
+    global.Image = saved.Image;
+    global.document = saved.document;
+    global.Log.warn = saved.warn;
+  }
+}
+function imageInstance(options) {
+  const inst = createInstance({ customImages: options });
+  inst.intensityScale = 1.0;
+  inst.file = (f) => "modules/MMM-OverlayEffects/" + f;
+  return inst;
+}
+
+// Which effects show images
+const noImages = createInstance();
+assert.deepStrictEqual(noImages.config.customImages.files, [], "No images by default");
+assert(noImages.showsCustomImages("snow") && noImages.showsCustomImages("santas"), "Images go with snow and Santas by default");
+assert(!noImages.showsCustomImages("hearts"), "...and not with other effects");
+const heartImages = createInstance({ customImages: { effects: ["hearts"] } });
+assert(heartImages.showsCustomImages("hearts") && !heartImages.showsCustomImages("snow"), "effects chooses which effects show images");
+assert.strictEqual(createInstance({ customImages: { effects: null } }).showsCustomImages("snow"), false, "No effects list, no images");
+
+withFakeImages(({ created, warnings, draws }) => {
+  const inst = imageInstance({ files: ["custom/a.svg", "custom/missing.png", " "], count: 20, sizeMin: 20, sizeMax: 44 });
+  inst.initCustomImages(1080, 1920);
+  assert.deepStrictEqual(created.map((i) => i.src), ["modules/MMM-OverlayEffects/custom/a.svg", "modules/MMM-OverlayEffects/custom/missing.png"], "Paths are relative to the module folder; blank entries are ignored");
+  created[0].onload();
+  assert.strictEqual(inst.imageParticles.length, 0, "No images until every file has loaded or failed");
+  created[1].onerror();
+  assert.strictEqual(inst.imageParticles.length, 20, "The working images fill the whole count");
+  assert(inst.imageParticles.every((p) => p.image === "custom/a.svg" && p.sprite), "An image that fails to load is skipped");
+  assert(warnings.length === 1 && warnings[0].includes("custom/missing.png"), "A failed image logs one warning naming the file");
+  const sizes = new Set(inst.imageParticles.map((p) => p.size));
+  for (const size of sizes) assert(size >= 20 && size <= 44, `Image size within sizeMin..sizeMax (got ${size})`);
+  assert.strictEqual(draws.length, sizes.size, "Each image is drawn once per size and then reused");
+  for (const d of draws) assert.strictEqual(d.w, d.h * 2, `A 2:1 image keeps its proportions (${d.w}x${d.h})`);
+
+  // Restarting reuses the loaded image and only retries the failed one
+  inst.stopAnimation();
+  assert.strictEqual(inst.imageParticles.length, 0, "Stopping the effect removes the images");
+  inst.initCustomImages(1080, 1920);
+  assert.strictEqual(created.length, 3, "Loaded images are not loaded again");
+  created[2].onload();
+  assert.strictEqual(inst.imageParticles.length, 20, "Images return after a restart");
+});
+
+withFakeImages(({ created }) => {
+  const inst = imageInstance({ files: ["custom/a.svg"], count: 10 });
+  inst.initCustomImages(1080, 1920);
+  inst.stopAnimation();
+  created[0].onload();
+  assert.strictEqual(inst.imageParticles.length, 0, "Images that finish loading after the effect stopped are ignored");
+  inst.initCustomImages(1080, 1920);
+  assert.strictEqual(inst.imageParticles.length, 10, "Already loaded images appear right away");
+  inst.intensityScale = 1.6;
+  inst.initCustomImages(1080, 1920);
+  assert.strictEqual(inst.imageParticles.length, 16, "count scales with intensity");
+});
+
+withFakeImages(({ created }) => {
+  const inst = imageInstance({ files: ["custom/a.svg"], count: 0 });
+  inst.initCustomImages(1080, 1920);
+  assert.strictEqual(created.length, 0, "count: 0 loads nothing");
+  assert.strictEqual(inst.resolveImageUrl("https://example.com/a.png"), "https://example.com/a.png", "Full URLs are kept");
+  assert.strictEqual(inst.resolveImageUrl("/modules/x/a.png"), "/modules/x/a.png", "Absolute paths are kept");
+  const square = inst.createImageSprite({ naturalWidth: 0, naturalHeight: 0 }, 30);
+  assert(square.canvas.width === 32 && square.canvas.height === 32, "An SVG without dimensions is drawn square");
+});
+
+// rotation: spin turns right round, sway only tilts, none stays level
+withFakeImages(({ warnings }) => {
+  const ctx = { setTransform: function () {}, drawImage: function () {} };
+  // The largest angle any image reaches in 60 seconds
+  function maxAngle(options) {
+    const inst = imageInstance(Object.assign({ files: ["custom/a.svg"], count: 30 }, options));
+    inst.loadedImages = { "custom/a.svg": { naturalWidth: 10, naturalHeight: 10 } };
+    inst.initCustomImages(1080, 1920);
+    let max = 0;
+    for (let i = 0; i < 3600; i++) {
+      inst.renderEmojiLayer(ctx, inst.imageParticles, 1080, 1920, 1, 0.3);
+      for (const p of inst.imageParticles) max = Math.max(max, Math.abs(p.rotation));
+    }
+    return max;
+  }
+  assert.strictEqual(registeredModule.defaults.customImages.rotation, "spin", "Images spin by default");
+  assert(maxAngle({}) > Math.PI, "Spinning images turn past upside down");
+  const sway = maxAngle({ rotation: "sway" });
+  assert(sway > 0.09 && sway <= 0.2, `Swaying images only tilt gently (got ${sway})`);
+  assert.strictEqual(maxAngle({ rotation: "none" }), 0, "Images with no rotation stay level");
+  assert.strictEqual(warnings.length, 0, "Valid values log no warning");
+  assert(maxAngle({ rotation: "wobble" }) > Math.PI, "An unknown value falls back to spin");
+  assert(warnings.length === 1 && warnings[0].includes("wobble"), "...and logs a warning");
+});
+console.log("  ✓ Images load once, keep their proportions, and failed or late ones are skipped\n");
+
 console.log("ALL TESTS PASSED! 🎉");

@@ -109,6 +109,18 @@ Module.register("MMM-OverlayEffects", {
       showSnowmen: false // snowballs that roam the screen, grow and build snowmen that come to life
     },
 
+    // --- Custom Images: your own files falling along with the effects listed in effects ---
+    customImages: {
+      files: [], // image files (SVG, PNG, ...), relative to the module folder (e.g. ["custom/flake.svg"])
+      effects: ["snow", "santas"], // also "fireworks", "hearts", "confetti", "clovers", "turkeys"
+      count: 25,
+      speedMin: 0.8,
+      speedMax: 2.2,
+      sizeMin: 20, // px, longest side of the image
+      sizeMax: 44,
+      rotation: "spin" // "spin" (turns all the way round), "sway" (tilts gently, stays upright) or "none"
+    },
+
     // --- December: Snowmen (shown with snow or Santas when their showSnowmen is true) ---
     snowmen: {
       maxSnowballs: 3, // snowballs rolling at the same time
@@ -260,11 +272,14 @@ Module.register("MMM-OverlayEffects", {
     this.crawlTimer = null;
     this.particles = [];
     this.secondaryParticles = [];
+    this.imageParticles = [];
     this.rockets = [];
     this.sparks = [];
     this.sparkPool = [];
     this.dotSprites = {};
     this.emojiSprites = {};
+    this.imageSprites = {};
+    this.loadedImages = {}; // kept across restarts, so images load only once
     this.snowmen = null;
     this.snowballSprites = null;
 
@@ -902,11 +917,13 @@ Module.register("MMM-OverlayEffects", {
     this.lights = null;
     this.particles = [];
     this.secondaryParticles = [];
+    this.imageParticles = [];
     this.rockets = [];
     this.sparks = [];
     this.sparkPool = [];
     this.dotSprites = {};
     this.emojiSprites = {};
+    this.imageSprites = {};
     this.snowmen = null;
   },
 
@@ -927,6 +944,9 @@ Module.register("MMM-OverlayEffects", {
       this.initEmojis(w, h, this.config[this.currentEffect]);
     } else if (this.currentEffect === "santas") {
       this.initSantas(w, h);
+    }
+    if (this.showsCustomImages(this.currentEffect)) {
+      this.initCustomImages(w, h);
     }
     if (this.lightsCanvas) {
       this.initLights();
@@ -1063,6 +1083,122 @@ Module.register("MMM-OverlayEffects", {
       }
     }
     return result;
+  },
+
+  // --- CUSTOM IMAGES ---
+  showsCustomImages: function (effect) {
+    const cfg = this.config.customImages;
+    return !!cfg && Array.isArray(cfg.effects) && cfg.effects.indexOf(effect) !== -1;
+  },
+
+  // The images are a layer of their own, added once the files have loaded. They
+  // move and wrap like the emojis.
+  initCustomImages: function (w, h) {
+    const cfg = this.config.customImages;
+    const layer = [];
+    this.imageParticles = layer;
+    const files = this.normalizeEmojis(cfg.files);
+    const count = Math.max(0, Math.round((cfg.count || 0) * this.intensityScale));
+    if (files.length === 0 || count === 0) return;
+
+    const rotation = cfg.rotation;
+    if (["spin", "sway", "none"].indexOf(rotation) === -1) {
+      Log.warn(this.name + ': Unknown customImages.rotation "' + rotation + '", using "spin". Valid: spin, sway, none');
+    }
+
+    const self = this;
+    this.loadImages(files, function (images) {
+      // The effect was stopped or restarted while the images were loading
+      if (self.imageParticles !== layer || images.length === 0) return;
+      const imageCfg = {
+        loadedImages: images,
+        speedMin: cfg.speedMin,
+        speedMax: cfg.speedMax,
+        sizeMin: cfg.sizeMin,
+        sizeMax: cfg.sizeMax
+      };
+      for (let i = 0; i < count; i++) {
+        const p = self.createEmojiParticle(w, h, imageCfg, true);
+        if (rotation === "sway" || rotation === "none") {
+          p.rotation = 0;
+          p.rotSpeed = 0;
+          // Largest tilt in radians (about 6 to 11 degrees)
+          if (rotation === "sway") p.tilt = self.randomRange(0.1, 0.2);
+        }
+        layer.push(p);
+      }
+    });
+  },
+
+  // Paths are relative to the module folder; full URLs and absolute paths are kept
+  resolveImageUrl: function (src) {
+    return /^([a-z][a-z\d+.-]*:|\/)/i.test(src) ? src : this.file(src);
+  },
+
+  // Loads every image, then calls done(images) with the ones that worked, in
+  // order. Files that fail are skipped with a warning and retried next time.
+  loadImages: function (sources, done) {
+    if (typeof Image === "undefined") return;
+    if (!this.loadedImages) this.loadedImages = {};
+    const self = this;
+    const cache = this.loadedImages;
+    const unique = Array.from(new Set(sources));
+    let pending = unique.length;
+
+    function settle() {
+      pending--;
+      if (pending > 0) return;
+      done(sources.filter(function (src) {
+        return cache[src];
+      }).map(function (src) {
+        return { src: src, img: cache[src] };
+      }));
+    }
+
+    unique.forEach(function (src) {
+      if (cache[src]) {
+        settle();
+        return;
+      }
+      const img = new Image();
+      img.onload = function () {
+        cache[src] = img;
+        settle();
+      };
+      img.onerror = function () {
+        Log.warn(self.name + ': Could not load image "' + src + '", skipping it.');
+        settle();
+      };
+      img.src = self.resolveImageUrl(src);
+    });
+  },
+
+  // Draws an image once at its display size (longest side = size), like the emojis
+  createImageSprite: function (img, size) {
+    // An SVG without its own dimensions may report 0; treat it as square
+    const iw = img.naturalWidth || 1;
+    const ih = img.naturalHeight || 1;
+    const fit = size / Math.max(iw, ih);
+    const w = Math.max(1, Math.round(iw * fit));
+    const h = Math.max(1, Math.round(ih * fit));
+    const pad = 1; // transparent border keeps the edges smooth when rotated
+    const sprite = document.createElement("canvas");
+    sprite.width = w + pad * 2;
+    sprite.height = h + pad * 2;
+    const sctx = sprite.getContext("2d");
+    sctx.imageSmoothingQuality = "high";
+    sctx.drawImage(img, pad, pad, w, h);
+    return { canvas: sprite, offsetX: -sprite.width / 2, offsetY: -sprite.height / 2 };
+  },
+
+  getImageSprite: function (image, size) {
+    if (typeof document === "undefined") return null;
+    const key = image.src + "\0" + size;
+    if (!this.imageSprites) this.imageSprites = {};
+    if (!this.imageSprites[key]) {
+      this.imageSprites[key] = this.createImageSprite(image.img, size);
+    }
+    return this.imageSprites[key];
   },
 
   // --- SNOW ---
@@ -2157,6 +2293,7 @@ Module.register("MMM-OverlayEffects", {
     }
   },
 
+  // Also creates image particles, when cfg.loadedImages is set (see loadImages)
   createEmojiParticle: function (w, h, cfg, initial) {
     const normalized = this.normalizeEmojis(cfg.emojis);
     const emojis = normalized.length ? normalized : ["✨"];
@@ -2174,7 +2311,9 @@ Module.register("MMM-OverlayEffects", {
     const rawSize = this.randomRange(sizeMin, sizeMax);
     const size = Math.max(1, Math.min(sizeMax, Math.round(sizeMin + Math.round((rawSize - sizeMin) / sizeStep) * sizeStep)));
     const speed = this.randomRange(speedMin, speedMax);
-    const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+    const images = cfg.loadedImages;
+    const image = images ? images[Math.floor(Math.random() * images.length)] : null;
+    const emoji = image ? null : emojis[Math.floor(Math.random() * emojis.length)];
 
     let y, vy;
     if (direction === "up") {
@@ -2194,8 +2333,9 @@ Module.register("MMM-OverlayEffects", {
       vy: vy,
       size: size,
       emoji: emoji,
+      image: image ? image.src : null,
       color: color,
-      sprite: this.getEmojiSprite(emoji, spriteSize, color),
+      sprite: image ? this.getImageSprite(image, spriteSize) : this.getEmojiSprite(emoji, spriteSize, color),
       direction: direction,
       sway: Math.random() * OVERLAY_TAU,
       swaySpeed: Math.random() * 0.025 + 0.012,
@@ -2416,6 +2556,11 @@ Module.register("MMM-OverlayEffects", {
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
+    // Custom images go behind the effect itself
+    if (this.imageParticles.length > 0) {
+      this.renderEmojiLayer(ctx, this.imageParticles, w, h, step, this.currentEffect === "snow" ? this.config.snow.wind : 0);
+    }
+
     if (this.currentEffect === "snow") {
       const wind = this.config.snow.wind || 0;
       this.renderSnowLayer(ctx, this.particles, w, h, step, wind);
@@ -2601,7 +2746,12 @@ Module.register("MMM-OverlayEffects", {
       p.sway += p.swaySpeed * step;
       p.x += (Math.sin(p.sway) * p.swayAmount + drift) * step;
       p.y += p.vy * step;
-      p.rotation += p.rotSpeed * step;
+      if (p.tilt) {
+        // Leans along with the side-to-side sway instead of turning round
+        p.rotation = Math.sin(p.sway) * p.tilt;
+      } else {
+        p.rotation += p.rotSpeed * step;
+      }
 
       // Wrap around screen vertically
       if (p.direction === "up") {

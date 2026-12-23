@@ -97,15 +97,15 @@
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
       pointer-events: auto;
     }
-    .snow-symbols-control, .snowmen-control {
+    .snow-symbols-control, .images-control, .snowmen-control {
       display: none;
       align-items: center;
       gap: 8px;
     }
-    .snow-symbols-control.visible, .snowmen-control.visible {
+    .snow-symbols-control.visible, .images-control.visible, .snowmen-control.visible {
       display: flex;
     }
-    .snow-symbols-control input {
+    .snow-symbols-control input, .images-control input {
       width: 140px;
       cursor: text;
     }
@@ -206,6 +206,11 @@
       <input type="text" id="snow-symbols" placeholder="❄️ ❅ ❆ *" title="Space- or comma-separated emojis or symbols for snow">
     </span>
 
+    <span class="images-control" id="images-control">
+      <label for="custom-images">Images:</label>
+      <input type="file" id="custom-images" accept="image/*" multiple title="Your own image files, falling along with the effect">
+    </span>
+
     <span class="snowmen-control" id="snowmen-control">
       <input type="checkbox" id="snow-snowmen" title="Snowballs that roam the screen, grow and build snowmen">
       <label for="snow-snowmen">Snowmen</label>
@@ -243,12 +248,15 @@
       const datePicker = document.getElementById("date-picker");
       const snowSymbolsControl = document.getElementById("snow-symbols-control");
       const snowSymbolsInput = document.getElementById("snow-symbols");
+      const imagesControl = document.getElementById("images-control");
+      const customImagesInput = document.getElementById("custom-images");
       const snowmenControl = document.getElementById("snowmen-control");
       const snowSnowmenInput = document.getElementById("snow-snowmen");
       const snowKingInput = document.getElementById("snow-king");
       const activeBadge = document.getElementById("active-badge");
 
       let instance = null;
+      let customImageUrls = [];
 
       // Default the date picker to today
       const today = new Date();
@@ -260,6 +268,10 @@
         container.innerHTML = "";
         instance = Object.create(window.moduleDefinition);
         instance.name = "MMM-OverlayEffects";
+        // MagicMirror's Module.file(): here the module folder is the page's own folder
+        instance.file = function (file) {
+          return file;
+        };
         instance.updateDom = function () {
           container.replaceChildren(this.getDom());
         };
@@ -272,6 +284,7 @@
         instance.config.intensity = selectedIntensity;
         const customSymbols = snowSymbolsInput.value.trim();
         instance.config.snow.emojis = customSymbols ? customSymbols.split(/[\s,]+/).filter(Boolean) : [];
+        instance.config.customImages.files = customImageUrls;
         instance.config.snow.showSnowmen = snowSnowmenInput.checked;
         instance.config.santas.showSnowmen = snowSnowmenInput.checked;
         if (snowKingInput.checked) instance.config.snowmen.kingChance = 1;
@@ -291,6 +304,7 @@
 
         const current = instance.currentEffect;
         snowSymbolsControl.classList.toggle("visible", current === "snow");
+        imagesControl.classList.toggle("visible", instance.showsCustomImages(current));
         snowmenControl.classList.toggle("visible", current === "snow" || current === "santas");
         activeBadge.textContent = current ? "ACTIVE: " + current : "ACTIVE: none";
         activeBadge.style.background = current ? "#30d158" : "#8e8e93";
@@ -310,6 +324,16 @@
       });
 
       snowSymbolsInput.addEventListener("input", function () {
+        renderModule();
+      });
+
+      customImagesInput.addEventListener("change", function () {
+        customImageUrls.forEach(function (url) {
+          URL.revokeObjectURL(url);
+        });
+        customImageUrls = Array.from(customImagesInput.files, function (file) {
+          return URL.createObjectURL(file);
+        });
         renderModule();
       });
 

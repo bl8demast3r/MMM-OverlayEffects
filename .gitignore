@@ -7,6 +7,9 @@ Thumbs.db
 *.swp
 *.bak
 
+# Your own images (customImages.files)
+custom/
+
 # Visual Studio & VS Code workspace
 .vscode/
 *.code-workspace

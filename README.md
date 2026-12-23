@@ -351,7 +351,7 @@ Open `preview.html` in any modern browser (double-click it, or `firefox preview.
 
 ### Demo Page
 
-Open `demo/index.html` the same way to try out [custom images](#custom-images-optional). It runs the real module with a button for every effect, some sample images (in `demo/images`) and a picker for your own files, which stay in your browser. You can choose which effect the images fall with, or none, and set their number, size and rotation. The **demo** button shows everything in turn, and H hides the panel.
+Open `demo/index.html` the same way to try out [custom images](#custom-images-optional). It runs the real module with a button for every effect, some sample images (in `demo/images`) and a picker for your own files, which stay in your browser. You can choose which effect the images fall with, or none, and set their number, size and rotation. **copy config** copies the matching `customImages` block, ready to paste into the module's `config`. The **demo** button shows everything in turn, and H hides the panel.
 
 Settings can also go in the address, for example `demo/index.html?show=baubles&count=40&rotation=sway&with=santas` or `demo/index.html?demo=12`.
 

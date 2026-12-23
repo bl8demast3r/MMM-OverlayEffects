@@ -10,12 +10,15 @@
 <title>MMM-OverlayEffects demo</title>
 <link rel="stylesheet" href="../MMM-OverlayEffects.css">
 <style>
-	html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #999; font: 18px sans-serif; }
-	#panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; }
+	html, body { color-scheme: dark; margin: 0; height: 100%; overflow: hidden; background: #000; color: #999; font: 18px sans-serif; }
+	#panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: safe center; overflow: auto; }
 	#help { max-width: 560px; text-align: center; line-height: 1.4; }
 	.buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; }
 	button, select, input[type=file] { font: inherit; color: #ddd; background: #222; border: 1px solid #555; border-radius: 6px; padding: 6px 12px; }
 	button.on { background: #ddd; color: #111; }
+	#config { margin: 0; max-width: 540px; padding: 10px 14px; background: #111; border: 1px solid #555; border-radius: 6px; color: #ddd; font: 14px/1.35 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+	#configPanel { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+	#configPanel[hidden] { display: none; }
 	output { display: inline-block; min-width: 4ch; }
 	.sample { position: absolute; top: 62px; left: 60px; }
 	body.clean #panel, body.clean .sample { visibility: hidden; }
@@ -34,6 +37,11 @@
 	<label>Largest size <input type="range" id="size" min="20" max="120" step="4"> <output id="sizeValue"></output></label>
 	<label>Rotation of images <select id="rotation"><option value="spin">spin</option><option value="sway">sway (stays upright)</option><option value="none">none</option></select></label>
 	<div id="status"></div>
+	<div id="configPanel">
+		<div>For the module's <code>config</code> in config.js. Put your own files in its <code>custom</code> folder.</div>
+		<pre id="config"></pre>
+		<button id="copy">copy config</button>
+	</div>
 </div>
 <div class="module MMM-OverlayEffects" id="region"></div>
 <script>
@@ -64,7 +72,24 @@
 	if (!rotation.value) rotation.value = "spin";
 	const region = document.getElementById("region");
 	const buttons = {};
-	let mirrorModule = null, shown = null, demoTimer = null;
+	let mirrorModule = null, shown = null, demoTimer = null, yourNames = [];
+
+	// The text to paste into config.js for the images on the screen
+	const configText = (images, options, imagesOnly) => {
+		const list = (values) => `[${values.map((value) => JSON.stringify(value)).join(", ")}]`;
+		const lines = [
+			"customImages: {",
+			`  files: ${list(images)},`,
+			`  effects: ${list(options.effects)},`,
+			`  count: ${options.count},`,
+			`  sizeMin: ${options.sizeMin},`,
+			`  sizeMax: ${options.sizeMax},`,
+			`  rotation: ${JSON.stringify(options.rotation)}`,
+			"},"
+		];
+		if (imagesOnly) lines.push("snow: { count: 0, showLights: false }, // no flakes or lights, only the images");
+		return lines.join("\n");
+	};
 
 	const show = (look) => {
 		shown = look;
@@ -95,6 +120,8 @@
 		};
 		if (imagesOnly) mirrorModule.config.snow = { count: 0, showLights: false };
 		if (look === "none") mirrorModule.config.forceEffect = null;
+		document.getElementById("configPanel").hidden = !images;
+		if (images) document.getElementById("config").textContent = configText(look === "your files" ? yourNames : images, mirrorModule.config.customImages, imagesOnly);
 		mirrorModule.start();
 		mirrorModule.updateDom();
 		for (const [name, button] of Object.entries(buttons)) button.classList.toggle("on", name === look);
@@ -130,9 +157,23 @@
 		if (!event.target.files.length) return;
 		(imageLooks["your files"] ?? []).forEach((url) => URL.revokeObjectURL(url));
 		imageLooks["your files"] = Array.from(event.target.files, (file) => URL.createObjectURL(file));
+		yourNames = Array.from(event.target.files, (file) => `custom/${file.name}`);
 		if (!buttons["your files"]) addLook("images", "your files");
 		stopDemo();
 		show("your files");
+	};
+	document.getElementById("copy").onclick = async (event) => {
+		const button = event.target, box = document.getElementById("config");
+		let copied = true;
+		try {
+			await navigator.clipboard.writeText(box.textContent);
+		} catch {
+			// No clipboard access: select the text, so it can be copied by hand
+			getSelection().selectAllChildren(box);
+			copied = document.execCommand("copy");
+		}
+		button.textContent = copied ? "copied" : "selected, now press Ctrl+C";
+		setTimeout(() => { button.textContent = "copy config"; }, 2500);
 	};
 	document.addEventListener("keydown", (event) => { if (event.key.toLowerCase() === "h") document.body.classList.toggle("clean"); });
 

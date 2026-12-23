@@ -204,6 +204,8 @@
     <span class="snow-symbols-control" id="snow-symbols-control">
       <label for="snow-symbols">Symbols:</label>
       <input type="text" id="snow-symbols" placeholder="❄️ ❅ ❆ *" title="Space- or comma-separated emojis or symbols for snow">
+      <label for="snow-images">Images:</label>
+      <input type="file" id="snow-images" accept="image/*" multiple title="Image files to try out as snowflakes">
     </span>
 
     <span class="snowmen-control" id="snowmen-control">
@@ -243,12 +245,14 @@
       const datePicker = document.getElementById("date-picker");
       const snowSymbolsControl = document.getElementById("snow-symbols-control");
       const snowSymbolsInput = document.getElementById("snow-symbols");
+      const snowImagesInput = document.getElementById("snow-images");
       const snowmenControl = document.getElementById("snowmen-control");
       const snowSnowmenInput = document.getElementById("snow-snowmen");
       const snowKingInput = document.getElementById("snow-king");
       const activeBadge = document.getElementById("active-badge");
 
       let instance = null;
+      let snowImageUrls = [];
 
       // Default the date picker to today
       const today = new Date();
@@ -260,6 +264,10 @@
         container.innerHTML = "";
         instance = Object.create(window.moduleDefinition);
         instance.name = "MMM-OverlayEffects";
+        // MagicMirror's Module.file(): here the module folder is the page's own folder
+        instance.file = function (file) {
+          return file;
+        };
         instance.updateDom = function () {
           container.replaceChildren(this.getDom());
         };
@@ -272,6 +280,7 @@
         instance.config.intensity = selectedIntensity;
         const customSymbols = snowSymbolsInput.value.trim();
         instance.config.snow.emojis = customSymbols ? customSymbols.split(/[\s,]+/).filter(Boolean) : [];
+        instance.config.snow.images = snowImageUrls;
         instance.config.snow.showSnowmen = snowSnowmenInput.checked;
         instance.config.santas.showSnowmen = snowSnowmenInput.checked;
         if (snowKingInput.checked) instance.config.snowmen.kingChance = 1;
@@ -310,6 +319,16 @@
       });
 
       snowSymbolsInput.addEventListener("input", function () {
+        renderModule();
+      });
+
+      snowImagesInput.addEventListener("change", function () {
+        snowImageUrls.forEach(function (url) {
+          URL.revokeObjectURL(url);
+        });
+        snowImageUrls = Array.from(snowImagesInput.files, function (file) {
+          return URL.createObjectURL(file);
+        });
         renderModule();
       });
 

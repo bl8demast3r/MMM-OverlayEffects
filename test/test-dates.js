@@ -736,4 +736,95 @@ assert(crowned > 60 && crowned < 140, `kingChance sets how often a snowman is cr
 bouncer.renderSnowmen({});
 console.log("  ✓ Snowballs roam and grow up to the cap, stack into snowmen that wander, come to life and melt\n");
 
+// 17. Custom snow images
+console.log("17. Testing Custom Snow Images");
+// Runs fn with fake Image and document globals. Images load or fail only when
+// a test says so, via the created list.
+function withFakeImages(fn) {
+  const saved = { Image: global.Image, document: global.document, warn: global.Log.warn };
+  const created = [];
+  const warnings = [];
+  const draws = [];
+  global.Image = function () {
+    this.naturalWidth = 200;
+    this.naturalHeight = 100;
+    created.push(this);
+  };
+  global.document = {
+    createElement: function () {
+      return {
+        getContext: function () {
+          return {
+            drawImage: function (img, x, y, w, h) { draws.push({ img, w, h }); }
+          };
+        }
+      };
+    }
+  };
+  global.Log.warn = (msg) => warnings.push(msg);
+  try {
+    fn({ created, warnings, draws });
+  } finally {
+    global.Image = saved.Image;
+    global.document = saved.document;
+    global.Log.warn = saved.warn;
+  }
+}
+// Dots are off, so the fake document only has to draw images
+function imageInstance(snow) {
+  const inst = createInstance({ snow: Object.assign({ count: 0 }, snow) });
+  inst.intensityScale = 1.0;
+  inst.file = (f) => "modules/MMM-OverlayEffects/" + f;
+  return inst;
+}
+
+assert.deepStrictEqual(registeredModule.defaults.snow.images, [], "No images by default");
+
+withFakeImages(({ created, warnings, draws }) => {
+  const inst = imageInstance({ images: ["custom/a.svg", "custom/missing.png", " "], imageCount: 20, imageSizeMin: 20, imageSizeMax: 44 });
+  inst.initSnow(1080, 1920);
+  assert.deepStrictEqual(created.map((i) => i.src), ["modules/MMM-OverlayEffects/custom/a.svg", "modules/MMM-OverlayEffects/custom/missing.png"], "Paths are relative to the module folder; blank entries are ignored");
+  created[0].onload();
+  assert.strictEqual(inst.secondaryParticles.length, 0, "No image flakes until every image has loaded or failed");
+  created[1].onerror();
+  assert.strictEqual(inst.secondaryParticles.length, 20, "The working images fill the whole imageCount");
+  assert(inst.secondaryParticles.every((p) => p.image === "custom/a.svg" && p.sprite), "An image that fails to load is skipped");
+  assert(warnings.length === 1 && warnings[0].includes("custom/missing.png"), "A failed image logs one warning naming the file");
+  const sizes = new Set(inst.secondaryParticles.map((p) => p.size));
+  for (const size of sizes) assert(size >= 20 && size <= 44, `Image size within imageSizeMin..imageSizeMax (got ${size})`);
+  assert.strictEqual(draws.length, sizes.size, "Each image is drawn once per size and then reused");
+  for (const d of draws) assert.strictEqual(d.w, d.h * 2, `A 2:1 image keeps its proportions (${d.w}x${d.h})`);
+
+  // Restarting reuses the loaded image and only retries the failed one
+  inst.stopAnimation();
+  inst.initSnow(1080, 1920);
+  assert.strictEqual(created.length, 3, "Loaded images are not loaded again");
+  created[2].onload();
+  assert.strictEqual(inst.secondaryParticles.length, 20, "Image flakes return after a restart");
+});
+
+withFakeImages(({ created }) => {
+  const inst = imageInstance({ images: ["custom/a.svg"], imageCount: 10 });
+  inst.initSnow(1080, 1920);
+  inst.stopAnimation();
+  created[0].onload();
+  assert.strictEqual(inst.secondaryParticles.length, 0, "Images that finish loading after the effect stopped are ignored");
+  inst.initSnow(1080, 1920);
+  assert.strictEqual(inst.secondaryParticles.length, 10, "Already loaded images appear right away");
+  inst.intensityScale = 1.6;
+  inst.initSnow(1080, 1920);
+  assert.strictEqual(inst.secondaryParticles.length, 16, "imageCount scales with intensity");
+});
+
+withFakeImages(({ created }) => {
+  const inst = imageInstance({ images: ["custom/a.svg"], imageCount: 0 });
+  inst.initSnow(1080, 1920);
+  assert.strictEqual(created.length, 0, "imageCount: 0 loads nothing");
+  assert.strictEqual(inst.resolveImageUrl("https://example.com/a.png"), "https://example.com/a.png", "Full URLs are kept");
+  assert.strictEqual(inst.resolveImageUrl("/modules/x/a.png"), "/modules/x/a.png", "Absolute paths are kept");
+  const square = inst.createImageSprite({ naturalWidth: 0, naturalHeight: 0 }, 30);
+  assert(square.canvas.width === 32 && square.canvas.height === 32, "An SVG without dimensions is drawn square");
+});
+console.log("  ✓ Images load once, keep their proportions, and failed or late ones are skipped\n");
+
 console.log("ALL TESTS PASSED! 🎉");

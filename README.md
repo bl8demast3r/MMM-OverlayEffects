@@ -149,6 +149,10 @@ config: {
     emojiSizeMin: 14,                    // min font size (px) for emoji/symbol flakes
     emojiSizeMax: 28,                    // max font size (px) for emoji/symbol flakes
     emojiColor: "#FFFFFF",               // color for monochrome text symbols (e.g. "❅", "❆", "*")
+    images: [],                          // optional image files, e.g. ["custom/flake.svg"] (see below)
+    imageCount: 25,                      // number of image flakes when images is non-empty
+    imageSizeMin: 20,                    // min size (px) of an image's longest side
+    imageSizeMax: 44,                    // max size (px) of an image's longest side
     showSnowmen: false                   // snowballs that roam the screen and build snowmen (see below)
   },
 
@@ -249,6 +253,25 @@ config: {
 
 Speeds are in pixels per 1/60th of a second, so effects move at the same speed on 60 Hz, 75 Hz or 144 Hz displays.
 
+### Custom Images (optional)
+
+Let your own images fall with the December snow, such as detailed snowflakes, baubles or a child's drawing. Create a `custom` folder inside the module folder, put your files in it, and list them in `snow.images`:
+
+```javascript
+snow: {
+  images: ["custom/flake1.svg", "custom/bauble.png"],
+  imageCount: 25
+}
+```
+
+- Any format the browser can show works. SVG stays sharp at every size; PNG or WebP with a transparent background also works well. Animated images are drawn as a still.
+- Paths are relative to the module folder. Full URLs work too.
+- Git ignores the `custom` folder, so `git pull` leaves your files alone.
+- Images keep their proportions: `imageSizeMin` and `imageSizeMax` set the length of the longest side.
+- List a file more than once to make it appear more often.
+- An image that can't be loaded is skipped, with a warning in the browser console.
+- Images fall alongside the snowflake dots and any `emojis`. For images only, set `count: 0`.
+
 ### Snowmen (optional)
 
 Set `snow: { showSnowmen: true }` to add snowballs to the December snow, and `santas: { showSnowmen: true }` for the Christmas Santas days. Snowballs roll in from the screen edges and roam around on wandering paths, each growing at its own random rate up to `maxSize`:
@@ -314,7 +337,7 @@ Control the overlay from other modules, e.g. `MMM-Remote-Control`, voice assista
 
 ## Standalone Preview
 
-Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. On the snow effect, a Symbols field tries out emoji or symbol snowflakes; on the snow and Santas effects, a Snowmen checkbox turns the snowmen on, and Always king crowns every finished snowman so you can see a king without waiting. No server is needed.
+Open `preview.html` in any modern browser (double-click it, or `firefox preview.html`). It shows a mock mirror with a control bar for choosing an effect, an intensity, or a simulated date, plus a live frame-rate readout. On the snow effect, a Symbols field tries out emoji or symbol snowflakes and an Images picker tries out your own image files; on the snow and Santas effects, a Snowmen checkbox turns the snowmen on, and Always king crowns every finished snowman so you can see a king without waiting. No server is needed.
 
 ---
 
@@ -322,7 +345,7 @@ Open `preview.html` in any modern browser (double-click it, or `firefox preview.
 
 - **No input blocking**: The overlay uses `pointer-events: none`, so touches and clicks pass through to the modules underneath.
 - **Single canvas, one animation loop**: Particle effects draw to one fullscreen 2D canvas using `requestAnimationFrame`.
-- **Cached emoji images**: Each emoji is drawn once into a small image and then copied every frame. Redrawing color emoji text every frame is much slower; this makes the emoji effects roughly 3–4x cheaper per frame.
+- **Cached emoji images**: Each emoji (or custom image, per size) is drawn once into a small image and then copied every frame. Redrawing color emoji text every frame is much slower; this makes the emoji effects roughly 3–4x cheaper per frame.
 - **Fewer drawing state changes**: Snowflakes reuse pre-rendered dot sprites grouped into 6 opacity levels, confetti is grouped by color, and fireworks sparks are reused instead of being created and garbage-collected.
 - **Same speed at any refresh rate**: Movement is based on elapsed time, so effects look the same on 60 Hz and high-refresh displays, and `maxFps` can cap the frame rate without slowing motion down.
 - **Christmas lights drawn once**: The wire and unlit bulbs are drawn a single time onto their own layer. Each frame only copies one small pre-rendered glow image per bulb (about 90 on a 1080p screen). With `twinkle: false`, the lights cost nothing per frame.

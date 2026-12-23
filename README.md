@@ -18,6 +18,8 @@ It sits in the `fullscreen_above` region and draws effects across the whole mirr
 | ![Hearts effect](screenshots/hearts.png) | ![Confetti effect](screenshots/confetti.png) | ![Clovers effect](screenshots/clovers.png) |
 | **Thanksgiving: Turkeys** | **Christmas: Santas** | **April Fools: Mirrored Screen** |
 | ![Turkeys effect](screenshots/turkeys.png) | ![Santas effect](screenshots/santas.png) | ![Mirrored screen effect](screenshots/mirrored.png) |
+| **Custom Images: Your Own Files** | | |
+| ![Custom images falling with the Santas](screenshots/custom-images.png) | | |
 
 ---
 

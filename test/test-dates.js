@@ -825,6 +825,31 @@ withFakeImages(({ created }) => {
   const square = inst.createImageSprite({ naturalWidth: 0, naturalHeight: 0 }, 30);
   assert(square.canvas.width === 32 && square.canvas.height === 32, "An SVG without dimensions is drawn square");
 });
+
+// imageRotation: spin turns right round, sway only tilts, none stays level
+withFakeImages(({ warnings }) => {
+  const ctx = { setTransform: function () {}, drawImage: function () {} };
+  // The largest angle any image reaches in 60 seconds
+  function maxAngle(snow) {
+    const inst = imageInstance(Object.assign({ images: ["custom/a.svg"], imageCount: 30 }, snow));
+    inst.loadedImages = { "custom/a.svg": { naturalWidth: 10, naturalHeight: 10 } };
+    inst.initSnow(1080, 1920);
+    let max = 0;
+    for (let i = 0; i < 3600; i++) {
+      inst.renderEmojiLayer(ctx, inst.secondaryParticles, 1080, 1920, 1, 0.3);
+      for (const p of inst.secondaryParticles) max = Math.max(max, Math.abs(p.rotation));
+    }
+    return max;
+  }
+  assert.strictEqual(registeredModule.defaults.snow.imageRotation, "spin", "Images spin by default");
+  assert(maxAngle({}) > Math.PI, "Spinning images turn past upside down");
+  const sway = maxAngle({ imageRotation: "sway" });
+  assert(sway > 0.09 && sway <= 0.2, `Swaying images only tilt gently (got ${sway})`);
+  assert.strictEqual(maxAngle({ imageRotation: "none" }), 0, "Images with no rotation stay level");
+  assert.strictEqual(warnings.length, 0, "Valid values log no warning");
+  assert(maxAngle({ imageRotation: "wobble" }) > Math.PI, "An unknown value falls back to spin");
+  assert(warnings.length === 1 && warnings[0].includes("wobble"), "...and logs a warning");
+});
 console.log("  ✓ Images load once, keep their proportions, and failed or late ones are skipped\n");
 
 console.log("ALL TESTS PASSED! 🎉");

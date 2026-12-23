@@ -153,6 +153,7 @@ config: {
     imageCount: 25,                      // number of image flakes when images is non-empty
     imageSizeMin: 20,                    // min size (px) of an image's longest side
     imageSizeMax: 44,                    // max size (px) of an image's longest side
+    imageRotation: "spin",               // "spin", "sway" (tilts gently, stays upright) or "none"
     showSnowmen: false                   // snowballs that roam the screen and build snowmen (see below)
   },
 
@@ -268,6 +269,7 @@ snow: {
 - Paths are relative to the module folder. Full URLs work too.
 - Git ignores the `custom` folder, so `git pull` leaves your files alone.
 - Images keep their proportions: `imageSizeMin` and `imageSizeMax` set the length of the longest side.
+- `imageRotation` sets how images turn while they fall: `"spin"` slowly turns them all the way round, `"sway"` tilts them gently from side to side and `"none"` keeps them level. Use `"sway"` or `"none"` for photos, logos and anything else that should stay upright.
 - List a file more than once to make it appear more often.
 - An image that can't be loaded is skipped, with a warning in the browser console.
 - Images fall alongside the snowflake dots and any `emojis`. For images only, set `count: 0`.

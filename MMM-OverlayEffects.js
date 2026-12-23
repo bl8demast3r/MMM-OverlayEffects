@@ -110,6 +110,7 @@ Module.register("MMM-OverlayEffects", {
       imageCount: 25, // number of image flakes when images is non-empty
       imageSizeMin: 20, // min size in px of an image's longest side
       imageSizeMax: 44, // max size in px of an image's longest side
+      imageRotation: "spin", // "spin" (turns all the way round), "sway" (tilts gently, stays upright) or "none"
       showSnowmen: false // snowballs that roam the screen, grow and build snowmen that come to life
     },
 
@@ -1230,6 +1231,11 @@ Module.register("MMM-OverlayEffects", {
     const count = Math.max(0, Math.round((cfg.imageCount != null ? cfg.imageCount : 25) * this.intensityScale));
     if (sources.length === 0 || count === 0) return;
 
+    const rotation = cfg.imageRotation;
+    if (["spin", "sway", "none"].indexOf(rotation) === -1) {
+      Log.warn(this.name + ': Unknown snow.imageRotation "' + rotation + '", using "spin". Valid: spin, sway, none');
+    }
+
     const self = this;
     const layer = this.secondaryParticles;
     this.loadImages(sources, function (images) {
@@ -1244,7 +1250,14 @@ Module.register("MMM-OverlayEffects", {
         sizeMax: cfg.imageSizeMax != null ? cfg.imageSizeMax : 44
       };
       for (let i = 0; i < count; i++) {
-        layer.push(self.createEmojiParticle(w, h, imageCfg, true));
+        const p = self.createEmojiParticle(w, h, imageCfg, true);
+        if (rotation === "sway" || rotation === "none") {
+          p.rotation = 0;
+          p.rotSpeed = 0;
+          // Largest tilt in radians (about 6 to 11 degrees)
+          if (rotation === "sway") p.tilt = self.randomRange(0.1, 0.2);
+        }
+        layer.push(p);
       }
     });
   },
@@ -2712,7 +2725,12 @@ Module.register("MMM-OverlayEffects", {
       p.sway += p.swaySpeed * step;
       p.x += (Math.sin(p.sway) * p.swayAmount + drift) * step;
       p.y += p.vy * step;
-      p.rotation += p.rotSpeed * step;
+      if (p.tilt) {
+        // Leans along with the side-to-side sway instead of turning round
+        p.rotation = Math.sin(p.sway) * p.tilt;
+      } else {
+        p.rotation += p.rotSpeed * step;
+      }
 
       // Wrap around screen vertically
       if (p.direction === "up") {

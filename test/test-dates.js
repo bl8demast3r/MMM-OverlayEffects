@@ -833,6 +833,47 @@ withFakeImages(({ created }) => {
   assert(square.canvas.width === 32 && square.canvas.height === 32, "An SVG without dimensions is drawn square");
 });
 
+// A single effect name works like a list, and unusable names log a warning
+withFakeImages(({ warnings }) => {
+  const single = createInstance({ customImages: { effects: "snow" } });
+  assert(single.showsCustomImages("snow") && !single.showsCustomImages("santas"), "A single effect name works without a list");
+  assert.strictEqual(warnings.length, 0, "...and logs no warning");
+  const typo = createInstance({ customImages: { effects: ["snows", "mirrored", "hearts"] } });
+  assert(typo.showsCustomImages("hearts") && !typo.showsCustomImages("mirrored"), "Usable names still work next to unusable ones");
+  assert(warnings.length === 2 && warnings[0].includes("snows") && warnings[1].includes("mirrored"), "Each unusable name logs a warning");
+});
+
+// A file that never finishes loading only holds the others back for a while
+withFakeImages(({ created, warnings }) => {
+  const saved = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout };
+  let fire = null;
+  global.setTimeout = (fn) => { fire = fn; return 1; };
+  global.clearTimeout = () => { fire = null; };
+  try {
+    const inst = imageInstance({ files: ["custom/a.svg", "custom/stuck.png"], count: 10 });
+    inst.initCustomImages(1080, 1920);
+    created[0].onload();
+    assert.strictEqual(inst.imageParticles.length, 0, "The others wait for a slow file at first");
+    fire();
+    assert(inst.imageParticles.length === 10 && inst.imageParticles.every((p) => p.image === "custom/a.svg"), "After the wait, the loaded images show without it");
+    assert(warnings.length === 1 && warnings[0].includes("custom/stuck.png") && !warnings[0].includes("custom/a.svg"), "The warning names only the slow file");
+    created[1].onload();
+    assert.strictEqual(inst.imageParticles.length, 10, "A late file doesn't add a second set of images");
+    inst.initCustomImages(1080, 1920);
+    assert(created.length === 2 && inst.imageParticles.length === 10, "...but is ready for the next start");
+
+    const slow = imageInstance({ files: ["custom/b.svg"], count: 10 });
+    slow.initCustomImages(1080, 1920);
+    fire();
+    assert.strictEqual(slow.imageParticles.length, 0, "Nothing to show while no image has loaded");
+    created[2].onload();
+    assert.strictEqual(slow.imageParticles.length, 10, "A slow only image still appears once it loads");
+  } finally {
+    global.setTimeout = saved.setTimeout;
+    global.clearTimeout = saved.clearTimeout;
+  }
+});
+
 // rotation: spin turns right round, sway only tilts, none stays level
 withFakeImages(({ warnings }) => {
   const ctx = { setTransform: function () {}, drawImage: function () {} };

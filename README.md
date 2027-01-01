@@ -274,7 +274,7 @@ customImages: {
 }
 ```
 
-- `effects` sets which effects the images fall with. By default that is the December snow and the Christmas Santas. `"fireworks"`, `"hearts"`, `"confetti"`, `"clovers"` and `"turkeys"` work too; `"spiderwebs"` and `"mirrored"` don't.
+- `effects` sets which effects the images fall with. By default that is the December snow and the Christmas Santas. `"fireworks"`, `"hearts"`, `"confetti"`, `"clovers"` and `"turkeys"` work too; `"spiderwebs"` and `"mirrored"` don't. An effect that can't be used logs a warning in the browser console.
 - Any format the browser can show works. SVG stays sharp at every size; PNG or WebP with a transparent background also works well. Animated images are drawn as a still.
 - Paths are relative to the module folder. Full URLs work too.
 - Git ignores the `custom` folder, so `git pull` leaves your files alone.
@@ -282,7 +282,7 @@ customImages: {
 - `rotation` sets how images turn while they fall: `"spin"` slowly turns them all the way round, `"sway"` tilts them gently from side to side and `"none"` keeps them level. Use `"sway"` or `"none"` for photos, logos and anything else that should stay upright.
 - To try it with ready-made images, use the samples in `demo/images`, e.g. `files: ["demo/images/flake1.svg"]`.
 - List a file more than once to make it appear more often.
-- An image that can't be loaded is skipped, with a warning in the browser console.
+- An image that can't be loaded is skipped, with a warning in the browser console. One that takes more than 5 seconds stops holding back the others and joins in the next time the effect starts.
 
 ### Snowmen (optional)
 

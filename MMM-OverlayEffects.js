@@ -28,6 +28,8 @@ const OVERLAY_FRAME_MS = 1000 / 60;
 const OVERLAY_MAX_STEP = 4;
 const OVERLAY_TAU = Math.PI * 2;
 const OVERLAY_EFFECTS = ["spiderwebs", "snow", "fireworks", "hearts", "confetti", "clovers", "turkeys", "santas", "mirrored"];
+const OVERLAY_IMAGE_EFFECTS = ["snow", "santas", "fireworks", "hearts", "confetti", "clovers", "turkeys"]; // can show customImages
+const OVERLAY_IMAGE_WAIT_MS = 5000; // how long a slow custom image may hold back the others
 const OVERLAY_EMOJI_FONT = 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
 // Snowmen: radius of the cached snowball image, and animation timings
 const OVERLAY_SNOWBALL_R = 96;
@@ -342,6 +344,7 @@ Module.register("MMM-OverlayEffects", {
   // partial nested object (e.g. snow: { count: 50 }) would drop the other keys.
   applyConfigDefaults: function () {
     this.config = this.mergeDeep(this.mergeDeep({}, this.defaults), this.config || {});
+    this.checkImageEffects();
   },
 
   mergeDeep: function (target, source) {
@@ -1086,6 +1089,19 @@ Module.register("MMM-OverlayEffects", {
   },
 
   // --- CUSTOM IMAGES ---
+  // Accepts a single effect name as well as a list, and warns about names that
+  // can't show images instead of silently ignoring them
+  checkImageEffects: function () {
+    const cfg = this.config.customImages;
+    if (!cfg) return;
+    const self = this;
+    cfg.effects = this.normalizeEmojis(cfg.effects).filter(function (effect) {
+      if (OVERLAY_IMAGE_EFFECTS.indexOf(effect) !== -1) return true;
+      Log.warn(self.name + ': customImages.effects can\'t use "' + effect + '". Valid: ' + OVERLAY_IMAGE_EFFECTS.join(", "));
+      return false;
+    });
+  },
+
   showsCustomImages: function (effect) {
     const cfg = this.config.customImages;
     return !!cfg && Array.isArray(cfg.effects) && cfg.effects.indexOf(effect) !== -1;
@@ -1135,42 +1151,62 @@ Module.register("MMM-OverlayEffects", {
     return /^([a-z][a-z\d+.-]*:|\/)/i.test(src) ? src : this.file(src);
   },
 
-  // Loads every image, then calls done(images) with the ones that worked, in
-  // order. Files that fail are skipped with a warning and retried next time.
+  // Loads every image, then calls done(images) once with the ones that worked, in
+  // order. Files that fail are skipped with a warning and retried next time. Slow
+  // files only hold the others back for OVERLAY_IMAGE_WAIT_MS; if they load after
+  // done() was called, they join in the next time the effect starts.
   loadImages: function (sources, done) {
     if (typeof Image === "undefined") return;
     if (!this.loadedImages) this.loadedImages = {};
     const self = this;
     const cache = this.loadedImages;
-    const unique = Array.from(new Set(sources));
-    let pending = unique.length;
+    const waiting = new Set(sources);
+    let waitTimer = null;
+    let timedOut = false;
+    let finished = false;
 
-    function settle() {
-      pending--;
-      if (pending > 0) return;
-      done(sources.filter(function (src) {
+    function finishIfReady() {
+      if (finished) return;
+      const loaded = sources.filter(function (src) {
         return cache[src];
-      }).map(function (src) {
+      });
+      if (waiting.size > 0 && !(timedOut && loaded.length > 0)) return;
+      finished = true;
+      clearTimeout(waitTimer);
+      done(loaded.map(function (src) {
         return { src: src, img: cache[src] };
       }));
     }
 
-    unique.forEach(function (src) {
+    function settle(src) {
+      waiting.delete(src);
+      finishIfReady();
+    }
+
+    Array.from(waiting).forEach(function (src) {
       if (cache[src]) {
-        settle();
+        settle(src);
         return;
       }
       const img = new Image();
       img.onload = function () {
         cache[src] = img;
-        settle();
+        settle(src);
       };
       img.onerror = function () {
         Log.warn(self.name + ': Could not load image "' + src + '", skipping it.');
-        settle();
+        settle(src);
       };
       img.src = self.resolveImageUrl(src);
     });
+
+    if (!finished) {
+      waitTimer = setTimeout(function () {
+        timedOut = true;
+        Log.warn(self.name + ": Still waiting for image(s), not holding back the others: " + Array.from(waiting).join(", "));
+        finishIfReady();
+      }, OVERLAY_IMAGE_WAIT_MS);
+    }
   },
 
   // Draws an image once at its display size (longest side = size), like the emojis

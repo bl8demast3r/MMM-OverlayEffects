@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<!-- Runs the real module without a mirror: just open this file in a browser. Settings can go in the address:
+     index.html?show=baubles  or  ?show=fireworks  or  ?testDate=2027-10-31  or  ?demo=12
+     Images: ?images=demo/images/star.svg,demo/images/flake1.svg&count=40&sizeMin=30&sizeMax=60&rotation=sway&with=hearts  (with=none: only the images)
+     Also: intensity=low|medium|high, maxFps=30, renderScale=0.5 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MMM-OverlayEffects demo</title>
+<link rel="stylesheet" href="../MMM-OverlayEffects.css">
+<style>
+	html, body { color-scheme: dark; margin: 0; height: 100%; overflow: hidden; background: #000; color: #999; font: 18px sans-serif; }
+	#panel { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: safe center; overflow: auto; }
+	#help { max-width: 560px; text-align: center; line-height: 1.4; }
+	.buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; }
+	button, select, input[type=file] { font: inherit; color: #ddd; background: #222; border: 1px solid #555; border-radius: 6px; padding: 6px 12px; }
+	button.on { background: #ddd; color: #111; }
+	#config { margin: 0; max-width: 540px; padding: 10px 14px; background: #111; border: 1px solid #555; border-radius: 6px; color: #ddd; font: 14px/1.35 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+	#configPanel { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+	#configPanel[hidden] { display: none; }
+	output { display: inline-block; min-width: 4ch; }
+	.sample { position: absolute; top: 62px; left: 60px; }
+	body.clean #panel, body.clean .sample { visibility: hidden; }
+</style>
+</head>
+<body>
+<div class="sample">Text starts here on the mirror</div>
+<div id="panel">
+	<div id="help">Choose images falling along with an effect, or one of the module's effects alone. "demo" shows them all in turn, "calendar" shows today's effect.<br>Press H to hide this panel, and F11 for full screen.</div>
+	<div class="buttons" id="general"></div>
+	<div class="buttons" id="images"></div>
+	<div class="buttons" id="effects"></div>
+	<label>Your own files <input type="file" id="files" accept="image/*" multiple></label>
+	<label>Images fall with <select id="with"></select></label>
+	<label>Number of images <input type="range" id="count" min="0" max="80"> <output id="countValue"></output></label>
+	<label>Largest size <input type="range" id="size" min="20" max="120" step="4"> <output id="sizeValue"></output></label>
+	<label>Rotation of images <select id="rotation"><option value="spin">spin</option><option value="sway">sway (stays upright)</option><option value="none">none</option></select></label>
+	<div id="status"></div>
+	<div id="configPanel">
+		<div>For the module's <code>config</code> in config.js. Put your own files in its <code>custom</code> folder.</div>
+		<pre id="config"></pre>
+		<button id="copy">copy config</button>
+	</div>
+</div>
+<div class="module MMM-OverlayEffects" id="region"></div>
+<script>
+	// Small stand-ins for the parts of MagicMirror that the module uses
+	const Log = console;
+	const Module = { register (name, definition) { this.definition = definition; } };
+</script>
+<script src="../MMM-OverlayEffects.js"></script>
+<script>
+	const settings = Object.fromEntries(new URLSearchParams(location.search));
+	for (const key of ["maxFps", "renderScale", "demo", "count", "sizeMin", "sizeMax"]) if (key in settings) settings[key] = Number(settings[key]);
+
+	const flakes = ["flake1", "flake2", "flake3"], baubles = ["bauble-red", "bauble-gold", "bauble-blue"], treats = ["gingerbread", "candy-cane", "star"];
+	const paths = (names) => names.map((name) => `demo/images/${name}.svg`);
+	const imageLooks = { snowflakes: paths(flakes), baubles: paths(baubles), treats: paths(treats), "all images": paths([...flakes, ...baubles, ...treats]) };
+	if (settings.images) imageLooks["from address"] = settings.images.split(",");
+	const effects = ["snow", "santas", "confetti", "hearts", "clovers", "mirrored", "fireworks", "spiderwebs", "turkeys"];
+
+	const count = document.getElementById("count"), size = document.getElementById("size"), rotation = document.getElementById("rotation"), withEffect = document.getElementById("with");
+	for (const effect of ["snow", "santas", "confetti", "hearts", "clovers", "fireworks", "turkeys"]) withEffect.add(new Option(effect));
+	withEffect.add(new Option("none (images only)", "none"), 0);
+	withEffect.value = settings.with ?? "snow";
+	if (!withEffect.value) withEffect.value = "snow";
+	const defaults = Module.definition.defaults;
+	count.value = settings.count ?? defaults.customImages.count;
+	size.value = settings.sizeMax ?? defaults.customImages.sizeMax;
+	rotation.value = settings.rotation ?? defaults.customImages.rotation;
+	if (!rotation.value) rotation.value = "spin";
+	const region = document.getElementById("region");
+	const buttons = {};
+	let mirrorModule = null, shown = null, demoTimer = null, yourNames = [];
+
+	// The text to paste into config.js for the images on the screen
+	const configText = (images, options, imagesOnly) => {
+		const list = (values) => `[${values.map((value) => JSON.stringify(value)).join(", ")}]`;
+		const lines = [
+			"customImages: {",
+			`  files: ${list(images)},`,
+			`  effects: ${list(options.effects)},`,
+			`  count: ${options.count},`,
+			`  sizeMin: ${options.sizeMin},`,
+			`  sizeMax: ${options.sizeMax},`,
+			`  rotation: ${JSON.stringify(options.rotation)}`,
+			"},"
+		];
+		if (imagesOnly) lines.push("snow: { count: 0, showLights: false }, // no flakes or lights, only the images");
+		return lines.join("\n");
+	};
+
+	const show = (look) => {
+		shown = look;
+		document.getElementById("countValue").textContent = count.value;
+		document.getElementById("sizeValue").textContent = `${size.value} px`;
+		mirrorModule?.destroy();
+		mirrorModule = Object.assign(Object.create(Module.definition), {
+			name: "MMM-OverlayEffects",
+			file: (name) => `../${name}`,	// this page is in the module's demo folder
+			updateDom () { region.replaceChildren(this.getDom()); }
+		});
+		const images = imageLooks[look];
+		const sizeMax = Number(size.value);
+		// Images need an effect to fall with, so "none" is snow without the flakes and lights
+		const imagesOnly = images && withEffect.value === "none";
+		const companion = imagesOnly ? "snow" : withEffect.value;
+		mirrorModule.config = {
+			intensity: settings.intensity ?? defaults.intensity,
+			maxFps: settings.maxFps ?? defaults.maxFps,
+			renderScale: settings.renderScale ?? defaults.renderScale,
+			testDate: settings.testDate ?? null,
+			forceEffect: look === "calendar" ? null : images ? companion : look,
+			enabledEffects: look === "none" ? Object.fromEntries(effects.map((effect) => [effect, false])) : {},
+			customImages: {
+				files: images ?? [], effects: [companion], count: Number(count.value), rotation: rotation.value,
+				sizeMin: Math.min(settings.sizeMin ?? defaults.customImages.sizeMin, sizeMax), sizeMax
+			}
+		};
+		if (imagesOnly) mirrorModule.config.snow = { count: 0, showLights: false };
+		if (look === "none") mirrorModule.config.forceEffect = null;
+		document.getElementById("configPanel").hidden = !images;
+		if (images) document.getElementById("config").textContent = configText(look === "your files" ? yourNames : images, mirrorModule.config.customImages, imagesOnly);
+		mirrorModule.start();
+		mirrorModule.updateDom();
+		for (const [name, button] of Object.entries(buttons)) button.classList.toggle("on", name === look);
+		document.getElementById("status").textContent = `Now: ${look === "calendar" ? `calendar (${mirrorModule.currentEffect ?? "nothing today"})` : look}${demoTimer ? ", demo running" : ""}`;
+	};
+	const stopDemo = () => { clearInterval(demoTimer); demoTimer = null; };
+	const startDemo = (seconds) => {
+		stopDemo();
+		const looks = [...Object.keys(imageLooks), ...effects];
+		let next = 0;
+		const step = () => show(looks[next++ % looks.length]);
+		demoTimer = setInterval(step, seconds * 1000);
+		step();
+	};
+
+	const add = (group, text, action) => {
+		const button = document.createElement("button");
+		button.textContent = text;
+		button.onclick = action;
+		document.getElementById(group).append(button);
+		return button;
+	};
+	const addLook = (group, look) => { buttons[look] = add(group, look, () => { stopDemo(); show(look); }); };
+	addLook("general", "calendar");
+	add("general", "demo", () => startDemo(12));
+	addLook("general", "none");
+	for (const look of Object.keys(imageLooks)) addLook("images", look);
+	for (const effect of effects) addLook("effects", effect);
+
+	// These controls are about images, so show some if the current look has none
+	count.oninput = size.oninput = rotation.onchange = withEffect.onchange = () => { stopDemo(); show(imageLooks[shown] ? shown : "all images"); };
+	document.getElementById("files").onchange = (event) => {
+		if (!event.target.files.length) return;
+		(imageLooks["your files"] ?? []).forEach((url) => URL.revokeObjectURL(url));
+		imageLooks["your files"] = Array.from(event.target.files, (file) => URL.createObjectURL(file));
+		yourNames = Array.from(event.target.files, (file) => `custom/${file.name}`);
+		if (!buttons["your files"]) addLook("images", "your files");
+		stopDemo();
+		show("your files");
+	};
+	document.getElementById("copy").onclick = async (event) => {
+		const button = event.target, box = document.getElementById("config");
+		let copied = true;
+		try {
+			await navigator.clipboard.writeText(box.textContent);
+		} catch {
+			// No clipboard access: select the text, so it can be copied by hand
+			getSelection().selectAllChildren(box);
+			copied = document.execCommand("copy");
+		}
+		button.textContent = copied ? "copied" : "selected, now press Ctrl+C";
+		setTimeout(() => { button.textContent = "copy config"; }, 2500);
+	};
+	document.addEventListener("keydown", (event) => { if (event.key.toLowerCase() === "h") document.body.classList.toggle("clean"); });
+
+	if (settings.demo) startDemo(settings.demo);
+	else show(settings.show in buttons ? settings.show : settings.images ? "from address" : settings.testDate ? "calendar" : "all images");
+</script>
+</body>
+</html>
